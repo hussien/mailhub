@@ -1,0 +1,170 @@
+"""SQLAlchemy models. Sprint 0 holds the core tables; later sprints add theirs via migrations."""
+
+from __future__ import annotations
+
+import enum
+from datetime import datetime
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class AccountKind(enum.StrEnum):
+    IMAP = "imap"
+    GMAIL = "gmail"
+    GRAPH = "graph"
+
+
+class AccountState(enum.StrEnum):
+    SYNCING = "syncing"
+    IDLE = "idle"
+    PAUSED = "paused"
+    NEEDS_REAUTH = "needs_reauth"
+    ERROR = "error"
+
+
+class OperationStatus(enum.StrEnum):
+    QUEUED = "queued"
+    IN_FLIGHT = "in_flight"
+    DONE = "done"
+    FAILED = "failed"
+    CONFLICT = "conflict"
+
+
+class Account(Base):
+    __tablename__ = "account"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[AccountKind] = mapped_column(Enum(AccountKind, native_enum=False))
+    email: Mapped[str] = mapped_column(String(320))
+    display_name: Mapped[str] = mapped_column(String(200), default="")
+    color: Mapped[str] = mapped_column(String(9), default="#3b82f6")
+    signature_html: Mapped[str] = mapped_column(Text, default="")
+    # Connection settings only; secrets live in SecretStore, keyed by ``secret_ref``.
+    config: Mapped[dict[str, object]] = mapped_column(JSON, default=dict)
+    secret_ref: Mapped[str] = mapped_column(String(100))
+    state: Mapped[AccountState] = mapped_column(
+        Enum(AccountState, native_enum=False), default=AccountState.IDLE
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notifications: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    folders: Mapped[list[Folder]] = relationship(
+        back_populates="account", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    __table_args__ = (UniqueConstraint("kind", "email", name="uq_account_kind_email"),)
+
+
+class AccountGroup(Base):
+    """A saved account selection, such as Work."""
+
+    __tablename__ = "account_group"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+
+
+class AccountGroupMember(Base):
+    __tablename__ = "account_group_member"
+
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("account_group.id", ondelete="CASCADE"), primary_key=True
+    )
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("account.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class Folder(Base):
+    __tablename__ = "folder"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("account.id", ondelete="CASCADE"))
+    remote_id: Mapped[str] = mapped_column(String(500))
+    name: Mapped[str] = mapped_column(String(500))
+    role: Mapped[str | None] = mapped_column(String(20), nullable=True)  # inbox, sent, trash...
+    cursor: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
+    gone: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    account: Mapped[Account] = relationship(back_populates="folders")
+
+    __table_args__ = (UniqueConstraint("account_id", "remote_id", name="uq_folder_remote"),)
+
+
+class Message(Base):
+    __tablename__ = "message"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("account.id", ondelete="CASCADE"))
+    folder_id: Mapped[int] = mapped_column(ForeignKey("folder.id", ondelete="CASCADE"))
+    remote_id: Mapped[str] = mapped_column(String(500))
+    message_id_header: Mapped[str] = mapped_column(String(998))
+    thread_key: Mapped[str | None] = mapped_column(String(998), nullable=True)
+    in_reply_to: Mapped[str | None] = mapped_column(String(998), nullable=True)
+    references: Mapped[str | None] = mapped_column(Text, nullable=True)
+    subject: Mapped[str] = mapped_column(Text, default="")
+    from_addr: Mapped[str] = mapped_column(String(998), default="")
+    to_addrs: Mapped[str] = mapped_column(Text, default="")
+    cc_addrs: Mapped[str] = mapped_column(Text, default="")
+    date: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    preview: Mapped[str] = mapped_column(String(300), default="")
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_flagged: Mapped[bool] = mapped_column(Boolean, default=False)
+    has_attachments: Mapped[bool] = mapped_column(Boolean, default=False)
+    body_fetched: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    __table_args__ = (
+        UniqueConstraint("account_id", "folder_id", "remote_id", name="uq_message_remote"),
+        Index("ix_message_account_date", "account_id", "date"),
+        Index("ix_message_msgid", "message_id_header"),
+        Index("ix_message_thread", "thread_key"),
+    )
+
+
+class PendingOperation(Base):
+    """Outbox row: a user action that changes remote state, replayed by the sync engine."""
+
+    __tablename__ = "pending_operation"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("account.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(30))
+    payload: Mapped[dict[str, object]] = mapped_column(JSON, default=dict)
+    status: Mapped[OperationStatus] = mapped_column(
+        Enum(OperationStatus, native_enum=False), default=OperationStatus.QUEUED
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(200), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_pending_account_status", "account_id", "status"),)
+
+
+class Setting(Base):
+    """Key-value user preferences (active scope, week start, and so on). Never secrets."""
+
+    __tablename__ = "setting"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[object] = mapped_column(JSON)
