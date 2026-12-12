@@ -93,6 +93,37 @@ def _unquote(raw: bytes) -> str:
     return s
 
 
+# EHLO name. Passing one avoids smtplib's socket.getfqdn(), a reverse DNS lookup that can
+# stall for 30+ seconds on macOS. An address literal is what mail clients usually send.
+EHLO_NAME = "[127.0.0.1]"
+
+
+def open_smtp(c: ImapSmtpConfig, password: str) -> smtplib.SMTP:
+    """Connect, secure and log in. The caller closes the returned connection."""
+    server: smtplib.SMTP
+    if c.smtp_security == "ssl":
+        server = smtplib.SMTP_SSL(
+            c.smtp_host,
+            c.smtp_port,
+            local_hostname=EHLO_NAME,
+            timeout=c.timeout,
+            context=ssl.create_default_context(),
+        )
+    else:
+        server = smtplib.SMTP(c.smtp_host, c.smtp_port, local_hostname=EHLO_NAME, timeout=c.timeout)
+    try:
+        if c.smtp_security == "starttls":
+            server.starttls(context=ssl.create_default_context())
+        server.ehlo()
+        if server.has_extn("auth"):
+            server.login(c.username, password)
+    except BaseException:
+        with contextlib.suppress(Exception):
+            server.close()
+        raise
+    return server
+
+
 class ConnectionPool:
     """At most ``size`` live IMAP connections per account (T-SYNC-12)."""
 
@@ -506,23 +537,8 @@ class ImapSmtpProvider:
         c = self.config
 
         def smtp_send() -> None:
-            server: smtplib.SMTP
             try:
-                if c.smtp_security == "ssl":
-                    server = smtplib.SMTP_SSL(
-                        c.smtp_host,
-                        c.smtp_port,
-                        timeout=c.timeout,
-                        context=ssl.create_default_context(),
-                    )
-                else:
-                    server = smtplib.SMTP(c.smtp_host, c.smtp_port, timeout=c.timeout)
-                with server:
-                    if c.smtp_security == "starttls":
-                        server.starttls(context=ssl.create_default_context())
-                    server.ehlo()
-                    if server.has_extn("auth"):
-                        server.login(c.username, self._password)
+                with open_smtp(c, self._password) as server:
                     server.sendmail(msg.from_addr, list(msg.recipients), msg.raw)
             except Exception as exc:
                 raise _map_errors(exc) from exc
@@ -615,17 +631,8 @@ async def check_connection(config: ImapSmtpConfig, password: str) -> None:
         await provider.close()
 
     def smtp_check() -> None:
-        server: smtplib.SMTP
-        if config.smtp_security == "ssl":
-            server = smtplib.SMTP_SSL(config.smtp_host, config.smtp_port, timeout=config.timeout)
-        else:
-            server = smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=config.timeout)
-        with server:
-            if config.smtp_security == "starttls":
-                server.starttls(context=ssl.create_default_context())
-            server.ehlo()
-            if server.has_extn("auth"):
-                server.login(config.username, password)
+        with open_smtp(config, password):
+            pass
 
     try:
         await asyncio.to_thread(smtp_check)

@@ -137,7 +137,7 @@ class GreenMail:
                 self._append(c, folder, raw, when, "")
 
     def deliver(self, to: str, raw: bytes, sender: str = "ext@remote.test") -> None:
-        with smtplib.SMTP(HOST, SMTP_PORT, timeout=10) as s:
+        with smtplib.SMTP(HOST, SMTP_PORT, local_hostname="[127.0.0.1]", timeout=10) as s:
             s.sendmail(sender, [to], raw)
 
     def count(self, box: Mailbox, folder: str = "INBOX") -> int:
