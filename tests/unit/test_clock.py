@@ -19,3 +19,11 @@ def test_fake_clock_advance_and_guards() -> None:
         c.advance(timedelta(seconds=-1))
     with pytest.raises(ValueError):
         FakeClock(datetime(2026, 1, 1))
+
+
+def test_alembic_config_accepts_percent_in_url() -> None:
+    """Windows temp paths render as sqlite:///C%3A/...; ConfigParser must not choke on them."""
+    from mailhub.storage.db import alembic_config
+
+    url = "sqlite:///C%3A/Users/x/mailhub.db"
+    assert alembic_config(url).get_main_option("sqlalchemy.url") == url
