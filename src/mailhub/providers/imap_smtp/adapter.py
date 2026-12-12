@@ -245,9 +245,10 @@ class ImapSmtpProvider:
             try:
                 with self.pool.connection() as conn:
                     return fn(conn)
-            except imaplib.IMAP4.abort:
+            except (imaplib.IMAP4.abort, ConnectionError):
                 # A pooled connection can be dropped by the server between uses (idle timeout,
-                # selected folder deleted elsewhere). Retry once on a fresh connection.
+                # selected folder deleted elsewhere). Linux reports this as an IMAP abort,
+                # Windows as ConnectionAbortedError. Retry once on a fresh connection.
                 with self.pool.connection() as conn:
                     return fn(conn)
 

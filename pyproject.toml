@@ -30,6 +30,7 @@ dev = [
     "time-machine>=2.14",
     "ruff>=0.6",
     "mypy>=1.11",
+    "pytest-timeout>=2.4.0",
 ]
 
 [build-system]
@@ -49,6 +50,8 @@ markers = [
     "e2e: browser journeys with Playwright",
 ]
 addopts = "-ra --strict-markers"
+timeout = 120
+timeout_method = "thread"
 filterwarnings = [
     "ignore:Using `httpx` with `starlette.testclient`",
     "error::ResourceWarning",

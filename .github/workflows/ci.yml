@@ -25,6 +25,7 @@ jobs:
   tests:
     name: tests (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -48,4 +49,4 @@ jobs:
       - name: Unit and integration tests (GreenMail IMAP/SMTP via Java)
         env:
           MAILHUB_REQUIRE_GREENMAIL: "1"
-        run: uv run pytest -m "not docker and not e2e" --cov --cov-report=term --cov-fail-under=85
+        run: uv run pytest -m "not docker and not e2e" -v --durations=15 --cov --cov-report=term --cov-fail-under=85
