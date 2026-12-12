@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from datetime import datetime
+from typing import Literal
+
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from mailhub.domain.errors import ValidationError
 from mailhub.domain.scope import AccountScope
+from mailhub.providers.imap_smtp.config import ImapSmtpConfig
 from mailhub.storage.repos import AccountGroupRepo, AccountRepo, SettingsRepo
 from mailhub.web.deps import DbSession, Scope
 
@@ -89,3 +93,76 @@ def put_scope(body: ScopeIn, db: DbSession) -> ScopeOut:
             raise ValidationError(f"unknown accounts: {sorted(unknown)}")
     SettingsRepo(db).set_active_scope(scope)
     return ScopeOut(accounts=scope.to_param())
+
+
+class ImapAccountIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+    display_name: str = ""
+    color: str = Field(default="#3b82f6", pattern=r"^#[0-9a-fA-F]{6}$")
+    imap_host: str
+    imap_port: int = 993
+    imap_security: Literal["ssl", "starttls", "none"] = "ssl"
+    smtp_host: str
+    smtp_port: int = 465
+    smtp_security: Literal["ssl", "starttls", "none"] = "ssl"
+
+
+class ReauthIn(BaseModel):
+    password: str = Field(min_length=1)
+
+
+class StatusOut(BaseModel):
+    id: int
+    email: str
+    state: str
+    last_error: str | None
+    last_error_at: datetime | None
+    last_sync_at: datetime | None
+    pending_operations: int
+
+
+@router.post("/accounts/imap", status_code=201)
+async def add_imap(body: ImapAccountIn, request: Request) -> dict[str, int]:
+    cfg = ImapSmtpConfig(
+        email=body.email,
+        username=body.username,
+        imap_host=body.imap_host,
+        imap_port=body.imap_port,
+        imap_security=body.imap_security,
+        smtp_host=body.smtp_host,
+        smtp_port=body.smtp_port,
+        smtp_security=body.smtp_security,
+    )
+    svc = request.app.state.mh.accounts
+    account_id = await svc.add_imap_account(
+        cfg, body.password, display_name=body.display_name, color=body.color
+    )
+    return {"id": account_id}
+
+
+@router.post("/accounts/{account_id}/pause", status_code=204)
+async def pause(account_id: int, request: Request) -> None:
+    await request.app.state.mh.accounts.pause(account_id)
+
+
+@router.post("/accounts/{account_id}/resume", status_code=204)
+async def resume(account_id: int, request: Request) -> None:
+    await request.app.state.mh.accounts.resume(account_id)
+
+
+@router.post("/accounts/{account_id}/reauth", status_code=204)
+async def reauth(account_id: int, body: ReauthIn, request: Request) -> None:
+    await request.app.state.mh.accounts.reauthenticate(account_id, body.password)
+
+
+@router.delete("/accounts/{account_id}", status_code=204)
+async def remove(account_id: int, request: Request) -> None:
+    await request.app.state.mh.accounts.remove(account_id)
+
+
+@router.get("/accounts/{account_id}/status")
+def status(account_id: int, request: Request) -> StatusOut:
+    st = request.app.state.mh.accounts.status(account_id)
+    return StatusOut(**st.__dict__)

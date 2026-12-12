@@ -48,7 +48,9 @@ def db(sessions: sessionmaker[Session]) -> Iterator[Session]:
 @pytest.fixture
 def app(settings: Settings, clock: FakeClock):  # type: ignore[no-untyped-def]
     store = EncryptedFileSecretStore(settings.data_dir / "secrets")
-    application = create_app(settings, clock=clock, secret_store=store, session_token=TOKEN)
+    application = create_app(
+        settings, clock=clock, secret_store=store, session_token=TOKEN, start_sync=False
+    )
     yield application
     application.state.mh.engine.dispose()
 

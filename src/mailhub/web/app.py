@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import timedelta
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -13,15 +16,27 @@ from sqlalchemy.orm import Session, sessionmaker
 from mailhub.clock import Clock, SystemClock
 from mailhub.config import Settings
 from mailhub.domain.errors import (
+    AuthExpired,
     Conflict,
     EmptyScopeError,
     MailhubError,
     NotFound,
+    ProviderUnavailable,
     RateLimited,
     ValidationError,
 )
+from mailhub.events import EventBus
+from mailhub.providers.base import MailProvider
+from mailhub.providers.imap_smtp.adapter import ImapSmtpProvider, check_connection
+from mailhub.providers.imap_smtp.config import ImapSmtpConfig
 from mailhub.security.secrets import SecretStore, open_secret_store
+from mailhub.services.accounts import AccountService
+from mailhub.services.mail_actions import MailActions
 from mailhub.storage.db import make_engine, make_sessionmaker, migrate
+from mailhub.storage.models import Account
+from mailhub.sync.engine import SyncEngine
+from mailhub.sync.outbox import Outbox
+from mailhub.sync.worker import AccountWorker
 from mailhub.web.api import accounts as accounts_api
 from mailhub.web.security import CSRF_COOKIE, SESSION_COOKIE, SecurityGuard, _eq
 
@@ -35,6 +50,11 @@ class AppState:
     secrets: SecretStore
     secret_warning: str | None
     session_token: str
+    bus: EventBus
+    outbox: Outbox
+    sync: SyncEngine
+    accounts: AccountService
+    actions: MailActions
 
 
 def _status_for(exc: MailhubError) -> tuple[int, str]:
@@ -48,6 +68,10 @@ def _status_for(exc: MailhubError) -> tuple[int, str]:
         return 409, "conflict"
     if isinstance(exc, RateLimited):
         return 429, "rate_limited"
+    if isinstance(exc, AuthExpired):
+        return 401, "needs_reauth"
+    if isinstance(exc, ProviderUnavailable):
+        return 503, "provider_unavailable"
     return 500, "error"
 
 
@@ -57,6 +81,7 @@ def create_app(
     clock: Clock | None = None,
     secret_store: SecretStore | None = None,
     session_token: str | None = None,
+    start_sync: bool = True,
 ) -> FastAPI:
     settings = settings or Settings()
     settings.ensure_dirs()
@@ -65,17 +90,56 @@ def create_app(
     warning: str | None = None
     if secret_store is None:
         secret_store, warning = open_secret_store(settings.data_dir)
+    the_clock = clock or SystemClock()
+    sessions = make_sessionmaker(engine)
+    bus = EventBus()
+    outbox = Outbox(sessions, the_clock, bus)
+    holder: dict[str, AccountService] = {}
+
+    def make_provider(account: Account, password: str) -> MailProvider:
+        return ImapSmtpProvider(ImapSmtpConfig.from_json(dict(account.config)), password)
+
+    def make_worker(account_id: int) -> AccountWorker:
+        return AccountWorker(
+            account_id,
+            sessions=sessions,
+            password_for=holder["accounts"].password_for,
+            provider_factory=make_provider,
+            outbox=outbox,
+            bus=bus,
+            clock=the_clock,
+            sync_window=timedelta(days=settings.sync_window_days),
+        )
+
+    sync = SyncEngine(sessions, make_worker)
+    accounts = AccountService(sessions, secret_store, sync, the_clock, bus, check_connection)
+    holder["accounts"] = accounts
     state = AppState(
         settings=settings,
-        clock=clock or SystemClock(),
+        clock=the_clock,
         engine=engine,
-        sessions=make_sessionmaker(engine),
+        sessions=sessions,
         secrets=secret_store,
         secret_warning=warning,
         session_token=session_token or secrets.token_urlsafe(32),
+        bus=bus,
+        outbox=outbox,
+        sync=sync,
+        accounts=accounts,
+        actions=MailActions(sessions, the_clock),
     )
 
-    app = FastAPI(title="mailhub", docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        outbox.recover()  # in-flight rows from a crash go back to the queue
+        if start_sync:
+            sync.start_all()
+        yield
+        await sync.stop_all()
+
+    app = FastAPI(
+        title="mailhub", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+    )
     app.state.mh = state
     app.middleware("http")(SecurityGuard(state.session_token, settings.port))
 

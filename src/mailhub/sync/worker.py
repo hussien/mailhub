@@ -1,0 +1,249 @@
+"""AccountWorker: one per account, an independent asyncio task with its own provider,
+cursors and back-off, so one failing account never stalls the others (T-SYNC-11)."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from mailhub.clock import Clock
+from mailhub.domain.errors import AuthExpired, MailhubError, NotFound, RateLimited
+from mailhub.events import EventBus
+from mailhub.providers.base import MailProvider, RemoteFolder
+from mailhub.storage.models import Account, AccountState, Folder, Notification
+from mailhub.sync.apply import apply_changeset, remove_folder_messages
+from mailhub.sync.backoff import CircuitBreaker
+from mailhub.sync.outbox import Outbox
+
+log = logging.getLogger(__name__)
+ProviderFactory = Callable[[Account, str], MailProvider]
+Sleeper = Callable[[float], Awaitable[None]]
+OTHER_FOLDERS_POLL = 300.0
+ERROR_RETRY = 30.0
+
+
+class AccountWorker:
+    def __init__(
+        self,
+        account_id: int,
+        *,
+        sessions: sessionmaker[Session],
+        password_for: Callable[[Account], str | None],
+        provider_factory: ProviderFactory,
+        outbox: Outbox,
+        bus: EventBus,
+        clock: Clock,
+        sync_window: timedelta = timedelta(days=365),
+        sleeper: Sleeper = asyncio.sleep,
+    ) -> None:
+        self.account_id = account_id
+        self._sessions = sessions
+        self._password_for = password_for
+        self._factory = provider_factory
+        self._outbox = outbox
+        self._bus = bus
+        self._clock = clock
+        self._window = sync_window
+        self._sleep = sleeper
+        self.breaker = CircuitBreaker(clock)
+        self.provider: MailProvider | None = None
+
+    # -- state ----------------------------------------------------------------------------
+
+    def _account(self, s: Session) -> Account:
+        a = s.get(Account, self.account_id)
+        if a is None:
+            raise NotFound(f"account {self.account_id} no longer exists")
+        return a
+
+    def _set_state(self, state: AccountState, error: str | None = None) -> None:
+        with self._sessions() as s, s.begin():
+            a = s.get(Account, self.account_id)
+            if a is None:
+                return
+            a.state = state
+            if error is not None:
+                a.last_error, a.last_error_at = error, self._clock.now()
+            elif state is AccountState.IDLE:
+                a.last_error, a.last_error_at = None, None
+                a.last_sync_at = self._clock.now()
+        self._bus.publish("sync.status", account_id=self.account_id, state=state.value, error=error)
+
+    def _provider(self) -> MailProvider:
+        if self.provider is None:
+            with self._sessions() as s:
+                account = self._account(s)
+                password = self._password_for(account)
+            if password is None:
+                raise AuthExpired("no stored credentials")
+            self.provider = self._factory(account, password)
+        return self.provider
+
+    async def close(self) -> None:
+        if self.provider is not None:
+            with contextlib.suppress(Exception):
+                await self.provider.close()
+            self.provider = None
+
+    # -- one pass ---------------------------------------------------------------------------
+
+    async def sync_once(self) -> bool:
+        """Sync every folder, then replay the outbox. Returns True if any data changed."""
+        with self._sessions() as s:
+            if self._account(s).state is AccountState.PAUSED:
+                return False
+        try:
+            changed = await self._sync_folders()
+            await self._outbox.replay(self.account_id, self._provider())
+        except AuthExpired as exc:
+            await self._needs_reauth(str(exc))
+            raise
+        except MailhubError as exc:
+            self._set_state(AccountState.ERROR, str(exc))
+            raise
+        self._set_state(AccountState.IDLE)
+        if changed:
+            self._bus.publish("mail.changed", account_id=self.account_id)
+        return changed
+
+    async def _sync_folders(self) -> bool:
+        provider = self._provider()
+        remote = await provider.list_folders()
+        changed = False
+        with self._sessions() as s, s.begin():
+            local = {
+                f.remote_id: f
+                for f in s.scalars(select(Folder).where(Folder.account_id == self.account_id)).all()
+            }
+            for rf in remote:
+                f = local.get(rf.remote_id)
+                if f is None:
+                    s.add(
+                        Folder(
+                            account_id=self.account_id,
+                            remote_id=rf.remote_id,
+                            name=rf.name,
+                            role=rf.role,
+                        )
+                    )
+                else:
+                    f.gone = False
+                    f.name, f.role = rf.name, rf.role
+            for rid, f in local.items():
+                if rid not in {r.remote_id for r in remote} and not f.gone:
+                    self._mark_gone(s, f)
+                    changed = True
+        since = self._clock.now() - self._window
+        for rf in remote:
+            changed |= await self._sync_folder(provider, rf, since)
+        return changed
+
+    def _mark_gone(self, s: Session, f: Folder) -> None:
+        remove_folder_messages(s, f)
+        f.gone, f.cursor = True, None
+        log.info("folder %s of account %s is gone on the server", f.name, self.account_id)
+
+    async def _sync_folder(self, provider: MailProvider, rf: RemoteFolder, since: object) -> bool:
+        changed = False
+        while True:
+            with self._sessions() as s:
+                folder = s.scalar(
+                    select(Folder).where(
+                        Folder.account_id == self.account_id, Folder.remote_id == rf.remote_id
+                    )
+                )
+                if folder is None or folder.gone:
+                    return changed
+                cursor = folder.cursor
+            try:
+                cs = await provider.fetch_changes(rf, cursor, since)  # type: ignore[arg-type]
+            except NotFound:  # deleted between LIST and SELECT (T-SYNC-08)
+                with self._sessions() as s, s.begin():
+                    f = s.get(Folder, folder.id)
+                    if f is not None:
+                        self._mark_gone(s, f)
+                return True
+            with self._sessions() as s, s.begin():
+                f = s.get(Folder, folder.id)
+                if f is None:  # account removed meanwhile
+                    return changed
+                stats = apply_changeset(s, f, cs, self._clock.now())
+            changed |= stats.changed
+            if not cs.more:
+                return changed
+
+    async def _needs_reauth(self, reason: str) -> None:
+        with self._sessions() as s, s.begin():
+            a = s.get(Account, self.account_id)
+            if a is None:
+                return
+            a.state, a.last_error, a.last_error_at = (
+                AccountState.NEEDS_REAUTH,
+                reason,
+                self._clock.now(),
+            )
+            s.add(
+                Notification(
+                    account_id=a.id,
+                    kind="account.needs_reauth",
+                    message=f"{a.email}: sign in again to keep syncing.",
+                    created_at=self._clock.now(),
+                )
+            )
+        self._bus.publish("account.needs_reauth", account_id=self.account_id)
+        await self.close()
+
+    # -- loop -------------------------------------------------------------------------------
+
+    async def run(self) -> None:
+        """Sync, then wait for a change hint or the poll interval; back off on errors."""
+        hint = asyncio.Event()
+        watcher: asyncio.Task[None] | None = None
+        try:
+            while True:
+                if not self.breaker.allow():
+                    await self._sleep(self.breaker.wait_time().total_seconds())
+                    continue
+                try:
+                    await self.sync_once()
+                    self.breaker.record_success()
+                except AuthExpired:
+                    return
+                except RateLimited as exc:
+                    await self._sleep(exc.retry_after or ERROR_RETRY)
+                    continue
+                except MailhubError:
+                    self.breaker.record_failure()
+                    await self.close()
+                    await self._sleep(ERROR_RETRY)
+                    continue
+                if watcher is None or watcher.done():
+                    watcher = asyncio.create_task(self._watch_inbox(hint))
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(hint.wait(), OTHER_FOLDERS_POLL)
+                hint.clear()
+        finally:
+            if watcher is not None:
+                watcher.cancel()
+                with contextlib.suppress(BaseException):
+                    await watcher
+            await self.close()
+
+    async def _watch_inbox(self, hint: asyncio.Event) -> None:
+        provider = self._provider()
+        with self._sessions() as s:
+            inbox = s.scalar(
+                select(Folder).where(Folder.account_id == self.account_id, Folder.role == "inbox")
+            )
+        if inbox is None:
+            return
+        rf = RemoteFolder(inbox.remote_id, inbox.name, inbox.role)
+        with contextlib.suppress(MailhubError):
+            async for _ in provider.watch(rf):
+                hint.set()

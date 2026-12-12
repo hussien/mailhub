@@ -4,7 +4,7 @@ A local-first, cross-platform app that brings several email accounts, one unifie
 and email-linked tasks into a single browser UI. It runs on your own computer at
 `http://127.0.0.1:8765` and keeps everything in a local SQLite database.
 
-Status: **Sprint 0 (foundation)**. See the sprint plan and design documents linked below.
+Status: **Sprint 1 (accounts and IMAP sync)**. See the sprint plan and design documents linked below.
 
 ## Run
 
@@ -39,3 +39,9 @@ A sprint is done when its listed tests pass, all earlier tests still pass, ruff 
 - Requirements: https://claude.ai/artifact/PMY4KiGTrfaPGxv1gMnU3N
 - Architecture, design and test plan: https://claude.ai/artifact/TFWxVUa7W2obMwUs31Bfhm
 - Sprint plan and test gates: https://claude.ai/artifact/V3QHDHUEGogM9SinmV2qXw
+
+## Integration test servers
+
+IMAP/SMTP tests run against [GreenMail](https://greenmail-mail-test.github.io/greenmail/),
+started from its standalone jar by the test suite (needs Java 17+; the jar is downloaded once
+to `~/.cache/mailhub-tests`). Without Java those tests are skipped locally; CI requires them.

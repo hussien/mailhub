@@ -39,5 +39,9 @@ class RateLimited(MailhubError):
         self.retry_after = retry_after
 
 
+class Rejected(MailhubError):
+    """The provider refused an operation for good (e.g. unknown folder, recipient refused)."""
+
+
 class SecretStoreError(MailhubError):
     pass
