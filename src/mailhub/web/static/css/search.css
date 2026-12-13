@@ -21,7 +21,7 @@
   white-space: nowrap; }
 #search-results .empty, #search-results .searching { color: var(--muted); padding: 16px; margin: 0; }
 #search-results .dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; }
-.search-hit .msg-open { grid-template-areas: "dot from date" ". subject icons" ". snippet folder"; }
+.search-hit .msg-open { grid-template-areas: "dot from acct date" ". subject subject icons" ". snippet snippet folder" ". tags tags tags"; }
 .search-hit .snippet { grid-area: snippet; color: var(--muted); font-size: 12px; overflow: hidden;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; unicode-bidi: plaintext; }
 .search-hit .subject-text { unicode-bidi: plaintext; }

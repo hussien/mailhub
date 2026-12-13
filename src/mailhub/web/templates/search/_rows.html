@@ -2,12 +2,14 @@
 {# Result rows. Highlights come as (text, is_match) segments: autoescaped, never |safe. #}
 {% for h in hits %}{% set m = h.row %}
 <div role="listitem" class="msg-row search-hit{% if not m.is_read %} unread{% endif %}{% if m.is_flagged %} flagged{% endif %}"
-     data-message-id="{{ m.id }}" data-account-id="{{ m.account_id }}" data-source="{{ h.source }}" aria-selected="false">
+     data-message-id="{{ m.id }}" data-account-id="{{ m.account_id }}" data-source="{{ h.source }}" aria-selected="false"
+     style="--acct: {{ m.account_color }}">
   <div class="cell">
     <button type="button" class="msg-open" hx-get="/ui/reader/{{ m.id }}" hx-target="#reader">
       <span class="dot" style="background-color: {{ m.account_color }}" role="img"
             title="{{ m.account_name }}" aria-label="Account: {{ m.account_name }}"></span>
       <span class="from" dir="auto" title="{{ m.from_addr }}">{{ m.sender_name or '(unknown sender)' }}</span>
+      <span class="acct-chip" title="{{ m.account_name }}">{{ m.account_name }}</span>
       <time class="date" datetime="{{ m.date.isoformat() }}">{{ fmt_date(m.date) }}</time>
       <span class="subject">{% if not m.is_read %}<span class="visually-hidden">Unread: </span>{% endif %}<span class="subject-text" dir="auto">{% if h.subject.segments %}{% for t, hit in h.subject.segments %}{% if hit %}<mark>{{ t }}</mark>{% else %}{{ t }}{% endif %}{% endfor %}{% else %}(no subject){% endif %}</span></span>
       <span class="snippet" dir="auto">{% for t, hit in h.snippet.segments %}{% if hit %}<mark>{{ t }}</mark>{% else %}{{ t }}{% endif %}{% endfor %}</span>

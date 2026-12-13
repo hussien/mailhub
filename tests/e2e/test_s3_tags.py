@@ -186,3 +186,19 @@ def test_tag_management_page_and_escaping(page, live_app: LiveApp) -> None:  # t
     page.locator(".tag-confirm button.danger").click()
     page.locator(".tag-manager .banner.ok", has_text="Deleted tag").wait_for()
     assert page.locator(".tag-item").count() == 0
+
+
+def test_inbox_rows_show_source_account_chip_and_stripe(
+    page, live_app: LiveApp, greenmail: GreenMail
+) -> None:  # type: ignore[no-untyped-def]
+    box = greenmail.new_mailbox()
+    greenmail.append(box, _thread()[0])
+    _add_account(live_app, box, "Concordia", "#d55e00")
+    _wait_for_messages(live_app, 1)
+    page.goto(f"{live_app.base_url}/")
+    row = page.locator("#message-list .msg-row").first
+    row.wait_for()
+    chip = row.locator(".acct-chip")
+    assert chip.inner_text() == "Concordia"
+    shadow = row.evaluate("e => getComputedStyle(e).boxShadow")
+    assert "rgb(213, 94, 0)" in shadow and "4px" in shadow

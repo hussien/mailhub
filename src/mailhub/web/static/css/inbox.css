@@ -36,8 +36,8 @@
 .msg-row .cell { flex: 1; min-width: 0; }
 .msg-row[aria-selected="true"] { background: var(--sel); }
 .msg-row .msg-open { width: 100%; border: 0; border-radius: 0; text-align: left; padding: 8px;
-  display: grid; grid-template-columns: auto 1fr auto; grid-template-areas:
-  "dot from date" ". subject icons" ". preview tags"; column-gap: 6px; row-gap: 2px; }
+  display: grid; grid-template-columns: auto 1fr auto auto; grid-template-areas:
+  "dot from acct date" ". subject subject icons" ". preview preview tags"; column-gap: 6px; row-gap: 2px; }
 .msg-row .msg-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .msg-row .dot { grid-area: dot; align-self: center; }
 .msg-row .from { grid-area: from; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -53,5 +53,13 @@
 
 /* Theme touches: hover tint and an accent bar on unread rows. */
 .msg-row:hover:not([aria-selected="true"]) { background: var(--hover); }
-.msg-row.unread { box-shadow: inset 3px 0 0 var(--accent); }
+/* Source account at a glance: a stripe in the account's colour and a name chip. Unread is shown
+   by bold text and a small accent dot after the sender. */
+.msg-row { box-shadow: inset 4px 0 0 var(--acct, transparent); }
+.msg-row .acct-chip { grid-area: acct; align-self: center; max-width: 12em; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-size: 11px; line-height: 1.5; padding: 0 6px; border-radius: 9px; color: var(--fg);
+  background: color-mix(in srgb, var(--acct, var(--muted)) 18%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--acct, var(--muted)) 55%, var(--bg)); }
+.msg-row.unread .from::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px;
+  border-radius: 50%; background: var(--accent); vertical-align: middle; }
 .msg-row.unread .subject-text, .msg-row.unread .from { font-weight: 600; }

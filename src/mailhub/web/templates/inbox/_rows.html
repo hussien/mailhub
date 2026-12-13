@@ -1,7 +1,8 @@
 {% from "tags/_chips.html" import chips %}
 {% for m in page.items %}
 <div role="row" class="msg-row{% if not m.is_read %} unread{% endif %}{% if m.is_flagged %} flagged{% endif %}"
-     data-message-id="{{ m.id }}" data-account-id="{{ m.account_id }}" aria-selected="false">
+     data-message-id="{{ m.id }}" data-account-id="{{ m.account_id }}" aria-selected="false"
+     style="--acct: {{ m.account_color }}">
   <div role="gridcell" class="sel">
     <input type="checkbox" name="ids" value="{{ m.id }}" form="bulk-form"
            aria-label="Select message: {{ m.subject or '(no subject)' }}">
@@ -11,6 +12,7 @@
       <span class="dot" style="background-color: {{ m.account_color }}" role="img"
             title="{{ m.account_name }}" aria-label="Account: {{ m.account_name }}"></span>
       <span class="from" title="{{ m.from_addr }}">{{ m.sender_name or '(unknown sender)' }}</span>
+      <span class="acct-chip" title="{{ m.account_name }}">{{ m.account_name }}</span>
       <time class="date" datetime="{{ m.date.isoformat() }}">{{ fmt_date(m.date) }}</time>
       <span class="subject">{% if not m.is_read %}<span class="visually-hidden">Unread: </span>{% endif %}<span class="subject-text">{{ m.subject or '(no subject)' }}</span></span>
       <span class="preview">{{ m.preview }}</span>
