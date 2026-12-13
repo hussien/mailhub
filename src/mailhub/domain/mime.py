@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import html
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email import message_from_bytes, policy
@@ -123,7 +124,19 @@ def synthetic_message_id(raw: bytes) -> str:
     return f"<{hashlib.sha256(raw).hexdigest()[:32]}@{SYNTHETIC_DOMAIN}>"
 
 
-def _walk_parts(msg: Message, out: ParsedMessage) -> None:
+@dataclass(frozen=True)
+class _Leaf:
+    ctype: str
+    disp: str
+    filename: str | None
+    payload: bytes
+    is_body: bool
+    content_id: str | None
+    charset: str | None
+
+
+def _leaves(msg: Message) -> Iterator[_Leaf]:
+    """Every non-multipart part, in walk order, classified as body text or attachment."""
     for part in msg.walk():
         if part.is_multipart():
             continue
@@ -142,23 +155,56 @@ def _walk_parts(msg: Message, out: ParsedMessage) -> None:
         if not isinstance(payload, bytes):
             payload = str(payload).encode("utf-8", "replace")
         is_body = disp != "attachment" and not filename and ctype in ("text/plain", "text/html")
-        if is_body:
-            text = decode_bytes(payload, part.get_content_charset())
-            if ctype == "text/plain" and not out.text_body:
+        cid = part.get("Content-ID")
+        yield _Leaf(
+            ctype=ctype,
+            disp=disp,
+            filename=filename,
+            payload=payload,
+            is_body=is_body,
+            content_id=cid.strip() if cid else None,
+            charset=part.get_content_charset(),
+        )
+
+
+def _walk_parts(msg: Message, out: ParsedMessage) -> None:
+    for leaf in _leaves(msg):
+        if leaf.is_body:
+            text = decode_bytes(leaf.payload, leaf.charset)
+            if leaf.ctype == "text/plain" and not out.text_body:
                 out.text_body = text
-            elif ctype == "text/html" and not out.html_body:
+            elif leaf.ctype == "text/html" and not out.html_body:
                 out.html_body = text
             continue
-        cid = part.get("Content-ID")
         out.attachments.append(
             AttachmentMeta(
-                filename=filename or f"part.{ctype.split('/')[-1]}",
-                content_type=ctype,
-                size=len(payload),
-                content_id=cid.strip() if cid else None,
-                inline=disp == "inline" or (bool(cid) and disp != "attachment"),
+                filename=leaf.filename or f"part.{leaf.ctype.split('/')[-1]}",
+                content_type=leaf.ctype,
+                size=len(leaf.payload),
+                content_id=leaf.content_id,
+                inline=leaf.disp == "inline"
+                or (bool(leaf.content_id) and leaf.disp != "attachment"),
             )
         )
+
+
+def attachment_bytes(raw: bytes, index: int) -> bytes | None:
+    """The decoded bytes of ``parse_message(raw).attachments[index]``, or None if there is
+    no such attachment. Uses the same walk as ``parse_message``, so indexes always agree."""
+    if index < 0:
+        return None
+    try:
+        msg: Message = message_from_bytes(raw, policy=policy.compat32)
+    except Exception:  # pragma: no cover - compat32 is very lenient
+        return None
+    n = 0
+    for leaf in _leaves(msg):
+        if leaf.is_body:
+            continue
+        if n == index:
+            return leaf.payload
+        n += 1
+    return None
 
 
 def _header_text(value: str) -> str:

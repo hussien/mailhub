@@ -23,7 +23,7 @@ from email.message import Message as EmailMessage
 from typing import Any
 from urllib.parse import unquote
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from mailhub.clock import Clock
@@ -35,12 +35,12 @@ from mailhub.domain.errors import (
     RateLimited,
     ValidationError,
 )
-from mailhub.domain.mime import html_to_text, parse_message
+from mailhub.domain.mime import AttachmentMeta, html_to_text, parse_message
 from mailhub.domain.scope import AccountScope
 from mailhub.events import EventBus
 from mailhub.services.mail_actions import MailActions
 from mailhub.storage import fts
-from mailhub.storage.models import Account, Folder, Message, MessageBody
+from mailhub.storage.models import Account, Attachment, Folder, Message, MessageBody
 from mailhub.storage.repos import SettingsRepo
 from mailhub.sync.apply import PENDING_PREFIX
 
@@ -164,6 +164,24 @@ def inline_images(raw: bytes) -> dict[str, tuple[str, bytes]]:
         total += len(payload)
         out[normalize_cid(str(cid))] = (ctype, payload)
     return out
+
+
+def replace_attachments(s: Session, m: Message, parts: list[AttachmentMeta]) -> None:
+    """Write the ``attachment`` rows of ``m`` (one per parsed part, in parse order)."""
+    s.execute(delete(Attachment).where(Attachment.message_id == m.id))
+    for index, a in enumerate(parts):
+        s.add(
+            Attachment(
+                message_id=m.id,
+                account_id=m.account_id,
+                part_index=index,
+                filename=a.filename[:500],
+                content_type=a.content_type[:200],
+                size=a.size,
+                content_id=a.content_id[:500] if a.content_id else None,
+                inline=a.inline,
+            )
+        )
 
 
 class ReaderService:
@@ -303,6 +321,7 @@ class ReaderService:
             )
             m.body_fetched = True
             m.preview = parsed.preview
+            replace_attachments(s, m, parsed.attachments)
             m.has_attachments = any(not a.inline for a in parsed.attachments)
             fts.index_message(
                 s,

@@ -32,6 +32,11 @@ class Settings:
         default_factory=lambda: os.environ.get("MAILHUB_TEST_WEB_HTTP") == "1"
     )
 
+    # Attachment cache on disk (Sprint 4): least recently opened files go first past the limit.
+    attachment_cache_mb: int = field(
+        default_factory=lambda: int(os.environ.get("MAILHUB_ATTACHMENT_CACHE_MB", "500") or 500)
+    )
+
     # The time zone the calendar shows (the computer's own; MAILHUB_TZ overrides it).
     time_zone: str = field(default_factory=lambda: os.environ.get("MAILHUB_TZ", ""))
 
@@ -72,6 +77,11 @@ class Settings:
     def activity_dir(self) -> Path:
         """Weekly activity log files (``2026-W50.log``)."""
         return self.data_dir / "activity"
+
+    @property
+    def attachment_cache_dir(self) -> Path:
+        """Downloaded attachment bytes (``storage/blobs.py``), safe to delete at any time."""
+        return self.data_dir / "attachments"
 
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
