@@ -74,6 +74,16 @@
   {% endif %}
 
   {% if web_body %}
+  {# The message text is still with Outlook: a big lock says so at a glance. #}
+  <div class="reader-locked" data-web-locked>
+    <svg viewBox="0 0 64 64" width="96" height="96" focusable="false" aria-hidden="true">
+      <path d="M20 28v-8a12 12 0 0 1 24 0v8" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>
+      <rect x="12" y="28" width="40" height="30" rx="6" fill="currentColor"/>
+      <circle cx="32" cy="41" r="4.5" fill="var(--bg)"/>
+      <rect x="30" y="43" width="4" height="8" rx="2" fill="var(--bg)"/>
+    </svg>
+    <span class="reader-locked-text">Read-only message from Outlook</span>
+  </div>
   {% if web_body.state == "fetching" and wait < 30 %}
   <div class="reader-state reader-fetching" role="status" data-web-fetching
        hx-get="/ui/reader/{{ v.message_id }}?wait={{ wait + 1 }}" hx-trigger="load delay:2s"

@@ -92,7 +92,10 @@ def run_window(settings: Settings, *, open_path: str = "/", show_splash: bool = 
             shell.activateWindow()
 
         QTimer.singleShot(int(SECONDS * 1000), reveal)
-    print(f"mailhub window open (server on http://{settings.host}:{settings.port}).")
+    base = f"http://{settings.host}:{settings.port}"
+    print(f"MailHub window open (server on {base}).")
+    # The same MailHub in a browser tab at the same time (this computer only):
+    print(f"Open it in a browser too: {base}/auth/launch?token={state.session_token}")
     try:
         code = qapp.exec()
     finally:

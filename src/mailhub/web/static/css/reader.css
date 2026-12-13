@@ -37,3 +37,10 @@
   border-top-color: var(--accent); animation: mh-spin 0.8s linear infinite; }
 @keyframes mh-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .reader-fetching .spinner { animation: none; } }
+
+/* A read-only Outlook copy whose text is not here yet: a big lock. */
+.reader-locked { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; padding: 2.5rem 1rem 1rem;
+  color: color-mix(in srgb, var(--fg) 45%, var(--bg)); }
+.reader-locked svg { width: 96px; height: 96px; }
+.reader-locked-text { font-size: 1.05em; font-weight: 600; }
+.reader-locked + .reader-state { text-align: center; }

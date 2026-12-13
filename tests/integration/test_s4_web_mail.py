@@ -415,6 +415,7 @@ def test_t_web_49_opening_a_copy_fetches_its_text(app: Any, browser: TestClient)
     app.state.mh.accounts.desktop_attached = True
     view = browser.get(f"/ui/reader/{copy.id}").text
     assert "data-web-fetching" in view and f"/ui/reader/{copy.id}?wait=1" in view
+    assert "data-web-locked" in view  # the big lock while the text is with Outlook
     fetches = [e.data for e in events if e.kind == "web.fetch"]
     assert len(fetches) == 1
     assert fetches[0]["open_id"] == "c1" and fetches[0]["remote_id"] == "conv:c1"
@@ -449,6 +450,7 @@ def test_t_web_49_opening_a_copy_fetches_its_text(app: Any, browser: TestClient)
     assert app.state.mh.web_mail.replacement(copy.id) == msg.id
     view = browser.get(f"/ui/reader/{copy.id}?wait=3").text
     assert "data-web-fetching" not in view and "reader-frame" in view
+    assert "data-web-locked" not in view
     assert any(e.kind == "web.body" for e in events)
     # Still read-only: Outlook's read state is kept.
     assert not rows(app, wid)[0].is_read
