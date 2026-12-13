@@ -21,11 +21,12 @@ def test_t_web_09_add_web_account_and_open_it_in_browser_mode(page: Any, live_ap
     form.locator("input[name=web_name]").fill("Concordia")
     form.locator("button[type=submit]").click()
     page.wait_for_selector("[data-web-added]")
-    # The sidebar picker reloads and lists it with the web marker, without a checkbox.
+    # The sidebar picker reloads and lists it with the web marker and a checkbox (its Outlook
+    # mail is copied read-only into the unified inbox).
     entry = page.locator(".picker-web li").filter(has_text="Concordia")
     entry.wait_for()
     assert entry.locator(".web-marker").inner_text().strip().lower() == "web"
-    assert entry.locator("input[type=checkbox]").count() == 0
+    assert entry.locator("input[type=checkbox]").count() == 1
     # The accounts list shows its card.
     page.locator(".web-card").filter(has_text="me@concordia.ca").wait_for()
 

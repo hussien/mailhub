@@ -124,6 +124,7 @@ def test_journey_01_first_run_two_accounts_filter_and_reply(  # type: ignore[no-
     page.locator("#compose-from").wait_for()
     assert page.locator("#compose-from").input_value() == str(work_id)
     assert page.locator("#compose-to").input_value() == home.email
+    page.locator("#compose-body[data-editor-ready]").wait_for()
     page.fill("#compose-body", "Looks good to me.")
     page.click("#compose-send")
     page.locator("#send-undo").wait_for()

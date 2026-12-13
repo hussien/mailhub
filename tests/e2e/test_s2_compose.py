@@ -171,6 +171,7 @@ def test_t_mail_06_two_tabs_conflict_keep_mine_and_take_theirs(
         assert d is not None and d.subject == "from tab two"
 
     # Now tab 1 is stale; it takes the other copy.
+    page.locator("#compose-body[data-editor-ready]").wait_for()
     page.fill("#compose-body", "tab one body")
     page.locator("#compose-to").focus()
     page.locator("#compose-conflict").wait_for(state="visible")

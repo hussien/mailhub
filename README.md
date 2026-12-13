@@ -93,10 +93,24 @@ What web accounts can do:
   a new window go to your normal browser. Downloads ask where to save (Downloads by default).
   Sites get no permissions except notifications.
 
+**Their inbox in the unified inbox (read-only).** While the desktop window is open, mailhub
+copies the Inbox of each Outlook on the web account into the unified inbox, every 5 minutes and
+when you press **Refresh** above the message list. A hidden page of the site, in the account's own
+browser profile, reads the message fields that Outlook itself loads; mailhub never reads the
+site's password, cookies or tokens. The copies:
+- show as **grey rows with a lock** in the account's colour, and are part of search, tags, the
+  account selection and groups;
+- are read-only: replying, forwarding, flagging, moving, deleting and read state stay in Outlook
+  (**Reply or forward in Outlook** opens the site at that message), and mailhub follows what
+  Outlook shows at the next collection;
+- start as one row per conversation with its preview; the full text and each message of the
+  conversation follow over the next collections.
+Turn it off per account on the Accounts page (**Stop copying its mail into the unified inbox**);
+that removes the copies from mailhub. If collecting stops working (signed out, or Outlook changed
+its page), the account shows a "!" in the sidebar and the reason on its card.
+
 What they cannot do:
-- Their mail is **not** in the unified inbox, search, tags, the account selection or groups, and
-  mailhub cannot send from them: mailhub never sees their mail, password or tokens. It reads only
-  the page title (for the count) and the notifications the site sends.
+- mailhub cannot send from them, and only the Inbox is copied (not Sent or other folders).
 - In a normal browser (`uv run mailhub`) the account page only shows a link that opens Outlook on
   the web in a new tab.
 - Organizations can require a managed or compliant device (Conditional Access). If yours does,

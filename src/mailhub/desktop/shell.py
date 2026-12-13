@@ -7,12 +7,11 @@ browser profile, placed exactly over the slot that ``/ui/web/{id}`` reserves in 
 How the pieces talk:
 - mailhub page -> window: a script injected into an isolated world of the mailhub page only
   (``bridge.js``) reports the slot's position through ``QWebChannel``. The page's own scripts
-  cannot reach that world, and no channel is ever given to a web account's pages.
+  cannot reach that world, and no channel is ever given to a web account page's own scripts.
 - web account -> mailhub: the window receives the site's desktop notifications (the profile's
   notification presenter) and its page title, and reports them to the mailhub server's API like
   any client; the server applies the account's notification setting and pushes the badge and
   notification to the page over SSE, where they take the normal notification path.
-
 - mail from web accounts (``collector.py``): for an account whose mail is collected, a second,
   hidden page of the site in the same profile reads the message fields the Outlook page itself
   loads, and the window posts them to the server as read-only copies.
@@ -360,11 +359,26 @@ class WebAccountView:
         self.view.hide()
         self.page.titleChanged.connect(self._title)
         self.popups: list[PopupWindow] = []
+        self._opened: str | None = None
         self._title_count: int | None = None
         self._notifications: list[QWebEngineNotification] = []
         self.view.load(QUrl(url))
 
     # -- pop-ups, downloads, notifications ---------------------------------------------------------
+
+    def open_message(self, url: object) -> None:
+        """Show one message of the site (from a read-only copy's "Reply or forward in Outlook").
+        Only an address under the account's own mail pages is followed, once per request."""
+        if not isinstance(url, str):
+            self._opened = None  # the next request opens again, even the same message
+            return
+        if url == self._opened:
+            return
+        base = collect_base(self.url, allow_loopback_http=self.shell.allow_loopback_http)
+        if base is None or not url.startswith(base + "/"):
+            return
+        self._opened = url
+        self.view.load(QUrl(url))
 
     def new_popup(self) -> PopupWindow:
         w = PopupWindow(self)
@@ -598,6 +612,7 @@ class DesktopShell(QMainWindow):
         av.view.show()
         av.view.raise_()
         self.current = account_id
+        av.open_message(msg.get("open"))
 
     def _hide_all(self) -> None:
         for av in self.accounts.values():

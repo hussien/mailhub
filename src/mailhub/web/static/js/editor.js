@@ -500,6 +500,7 @@
     });
     const hf = htmlField();
     setHTML(hf ? hf.value : "");
+    el.dataset.editorReady = "1"; // typing before this would be replaced by the draft's text
     if (droppedRemote) status("Remote images in the quoted message are left out");
     ed.addEventListener("input", changed);
     ed.addEventListener("pathChange", updateState);
