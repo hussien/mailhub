@@ -58,6 +58,8 @@ class SyncEngine:
     async def stop_all(self) -> None:
         for i in list(self.tasks):
             await self.stop(i)
+        for i in list(self.workers):  # workers used on demand only (e.g. body fetch)
+            await self.stop(i)
 
     async def sync_all_once(self) -> dict[int, BaseException | bool]:
         """One pass for every active account, concurrently; failures stay per account."""

@@ -85,6 +85,10 @@ class AccountWorker:
             self.provider = self._factory(account, password)
         return self.provider
 
+    async def fetch_body(self, folder: str, remote_id: str) -> bytes:
+        """Download one full message (used by the reader to fill the body cache)."""
+        return await self._provider().fetch_body(folder, remote_id)
+
     async def close(self) -> None:
         if self.provider is not None:
             with contextlib.suppress(Exception):

@@ -1,1 +1,29 @@
 /* reader feature styles */
+#reader { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.reader-standalone { grid-column: 1 / -1; }
+.reader { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 12px; gap: 10px; }
+.reader-account { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.reader-subject { margin: 4px 0; font-size: 18px; unicode-bidi: plaintext; }
+.reader-meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0; font-size: 13px; }
+.reader-meta dt { color: var(--muted); }
+.reader-meta dd { margin: 0; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.reader-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.reader-flag[aria-pressed="true"] { border-color: #d29922; color: #d29922; }
+.reader-thread h3 { font-size: 13px; margin: 0 0 4px; color: var(--muted); }
+.reader-thread ol { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.reader-thread li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+.reader-thread li[aria-current="true"] { font-weight: 600; }
+.reader-thread a { color: var(--accent); text-decoration: none; }
+.reader-thread a.unread { font-weight: 600; }
+.reader-thread time { color: var(--muted); }
+.reader-attachments ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.reader-attachments li { border: 1px solid var(--line); border-radius: var(--radius); padding: 2px 8px; font-size: 12px; }
+.att-size { color: var(--muted); }
+.reader-remote { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--warn-bg);
+                 border-radius: var(--radius); font-size: 13px; }
+.reader-state { padding: 16px; border: 1px dashed var(--line); border-radius: var(--radius); color: var(--muted); }
+.reader-frame { flex: 1; width: 100%; min-height: 420px; border: 1px solid var(--line); border-radius: var(--radius);
+                background: #fff; }
+.reader-text p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 1em; unicode-bidi: plaintext; }
+.reader-text a { color: var(--accent); }
+.reader-notice { padding: 16px; color: var(--muted); }

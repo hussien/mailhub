@@ -1,7 +1,105 @@
-"""Reader pages (Sprint 2 feature group). Routes live under /ui/reader unless noted."""
+"""Reader pages (Sprint 2, agent D). Routes live under /ui/reader.
+
+* ``GET /ui/reader/{id}``: the reading pane (header, actions, thread, attachments, body).
+* ``GET /ui/reader/{id}/frame``: the sanitized HTML body as its own document, shown only in a
+  sandboxed iframe (no scripts, opaque origin) and served with a strict CSP of its own.
+* ``POST /ui/reader/{id}/flag|unflag|unread|archive``: actions through the outbox.
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import re
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import HTMLResponse
+from markupsafe import Markup
+
+from mailhub.domain.sanitize import linkify, sanitize_html
+from mailhub.services.reader import BodyState, ReaderService, ReaderView
+from mailhub.web.security import reader_frame_csp
+from mailhub.web.templating import is_htmx, render
 
 router = APIRouter()
+_COLOR = re.compile(r"^#[0-9a-fA-F]{3,8}$")
+DEFAULT_COLOR = "#3b82f6"
+Remote = Annotated[bool, Query()]
+
+
+def reader_service(request: Request) -> ReaderService:
+    mh = request.app.state.mh
+
+    async def fetch_raw(account_id: int, folder: str, remote_id: str) -> bytes:
+        return await mh.sync.worker(account_id).fetch_body(folder, remote_id)  # type: ignore[no-any-return]
+
+    return ReaderService(mh.sessions, mh.clock, mh.actions, fetch_raw, mh.bus)
+
+
+def _render_view(request: Request, view: ReaderView, *, remote: bool) -> HTMLResponse:
+    remote_blocked = 0
+    if view.state is BodyState.READY and view.has_html:
+        remote_blocked = sanitize_html(view.html, allow_remote=remote).remote_blocked
+    ctx = {
+        "v": view,
+        "color": view.account_color if _COLOR.match(view.account_color) else DEFAULT_COLOR,
+        "remote": remote,
+        "remote_blocked": remote_blocked,
+        "paragraphs": linkify(view.text) if not view.has_html else [],
+    }
+    template = "reader/view.html" if is_htmx(request) else "reader/page.html"
+    return render(request, template, ctx)
+
+
+@router.get("/ui/reader/{message_id}", response_class=HTMLResponse)
+async def reader(request: Request, message_id: int, remote: Remote = False) -> HTMLResponse:
+    view = await reader_service(request).open(message_id)
+    return _render_view(request, view, remote=remote)
+
+
+@router.get("/ui/reader/{message_id}/frame", response_class=HTMLResponse)
+def reader_frame(request: Request, message_id: int, remote: Remote = False) -> HTMLResponse:
+    svc = reader_service(request)
+    body = svc.cached_body(message_id)  # never downloads: the pane did that
+    if body is None or not body.html.strip():
+        clean_html, css = "", ""
+    else:
+        cleaned = sanitize_html(
+            body.html, allow_remote=remote, resolve_cid=lambda cid: svc.inline_image(body, cid)
+        )
+        clean_html, css = cleaned.html, cleaned.css
+    response = render(
+        request,
+        "reader/frame.html",
+        # Sanitizer output only (domain/sanitize.py), shown only in the sandboxed frame below.
+        {"body_html": Markup(clean_html), "body_css": Markup(css)},  # noqa: S704
+    )
+    response.headers["Content-Security-Policy"] = reader_frame_csp(allow_remote=remote)
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/ui/reader/{message_id}/flag", response_class=HTMLResponse)
+def flag(request: Request, message_id: int) -> HTMLResponse:
+    svc = reader_service(request)
+    svc.set_flag(message_id, True)
+    return _render_view(request, svc.view(message_id), remote=False)
+
+
+@router.post("/ui/reader/{message_id}/unflag", response_class=HTMLResponse)
+def unflag(request: Request, message_id: int) -> HTMLResponse:
+    svc = reader_service(request)
+    svc.set_flag(message_id, False)
+    return _render_view(request, svc.view(message_id), remote=False)
+
+
+@router.post("/ui/reader/{message_id}/unread", response_class=HTMLResponse)
+def mark_unread(request: Request, message_id: int) -> HTMLResponse:
+    reader_service(request).mark_unread(message_id)
+    return render(request, "reader/notice.html", {"notice": "Marked as unread."})
+
+
+@router.post("/ui/reader/{message_id}/archive", response_class=HTMLResponse)
+def archive(request: Request, message_id: int) -> HTMLResponse:
+    reader_service(request).archive(message_id)
+    return render(request, "reader/notice.html", {"notice": "Archived."})
