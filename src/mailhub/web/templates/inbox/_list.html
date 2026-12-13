@@ -1,0 +1,33 @@
+<section id="message-list" aria-label="Messages" data-folder-key="{{ state.key }}"
+         hx-get="{{ self_url }}" hx-trigger="scope-changed from:body, sse:mail.changed"
+         hx-swap="outerHTML">
+<form id="bulk-form" class="inbox-form" hx-post="/ui/inbox/bulk" hx-target="#message-list"
+      hx-swap="outerHTML">
+  {% for k, v in state.params().items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  <header class="list-header">
+    <div class="list-title">
+      <h2>{{ title }}</h2>
+      <button type="button" class="primary new-message" hx-get="/ui/compose/new" hx-target="#reader">New message</button>
+    </div>
+    <div class="list-filters" role="group" aria-label="Filters">
+      {% for key, label, on in filter_links %}
+      <button type="button" class="chip" aria-pressed="{{ 'true' if on else 'false' }}"
+              hx-get="{{ state.url(**{key: not on}) }}" hx-target="#message-list" hx-swap="outerHTML">{{ label }}</button>
+      {% endfor %}
+    </div>
+    <div class="bulk-toolbar" role="toolbar" aria-label="Actions on selected messages">
+      <label class="select-all"><input type="checkbox" data-select-all aria-label="Select all shown messages"> All</label>
+      {% for action, label in bulk_buttons %}
+      <button type="submit" name="action" value="{{ action }}" class="bulk-action" data-bulk-action="{{ action }}" disabled>{{ label }}</button>
+      {% endfor %}
+      <span class="selected-count" aria-live="polite"></span>
+    </div>
+    {% if notice %}<div class="banner ok" role="status">{{ notice }}</div>{% endif %}
+    {% for e in errors %}<div class="banner error" role="alert">{{ e }}</div>{% endfor %}
+  </header>
+  <div class="rows" role="grid" aria-label="{{ title }} messages" aria-rowcount="-1">
+    {% include "inbox/_rows.html" %}
+    {% if not page.items %}<div role="row" class="empty-row"><p role="gridcell" class="empty">No messages.</p></div>{% endif %}
+  </div>
+</form>
+</section>

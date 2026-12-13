@@ -1,6 +1,14 @@
 {% extends "base.html" %}
-{% block sidebar %}<div id="account-picker"></div><div id="folders"></div>{% endblock %}
+{% block sidebar %}
+<div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>
+<div id="folders" hx-get="/ui/inbox/folders"
+     hx-trigger="load, scope-changed from:body, sse:mail.changed" hx-swap="innerHTML"></div>
+{% endblock %}
 {% block main %}
-<section id="message-list" aria-label="Messages"><p class="empty">No messages yet.</p></section>
+<section id="message-list" aria-label="Messages" aria-busy="true" data-folder-key="{{ state.key }}"
+         hx-get="{{ list_url }}" hx-trigger="load, scope-changed from:body, sse:mail.changed"
+         hx-swap="outerHTML">
+  <p class="empty">Loading messages…</p>
+</section>
 <section id="reader" aria-label="Reading pane"></section>
 {% endblock %}

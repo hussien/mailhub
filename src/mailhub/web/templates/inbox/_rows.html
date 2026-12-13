@@ -1,0 +1,32 @@
+{% for m in page.items %}
+<div role="row" class="msg-row{% if not m.is_read %} unread{% endif %}{% if m.is_flagged %} flagged{% endif %}"
+     data-message-id="{{ m.id }}" data-account-id="{{ m.account_id }}" aria-selected="false">
+  <div role="gridcell" class="sel">
+    <input type="checkbox" name="ids" value="{{ m.id }}" form="bulk-form"
+           aria-label="Select message: {{ m.subject or '(no subject)' }}">
+  </div>
+  <div role="gridcell" class="cell">
+    <button type="button" class="msg-open" hx-get="/ui/reader/{{ m.id }}" hx-target="#reader">
+      <span class="dot" style="background-color: {{ m.account_color }}" role="img"
+            title="{{ m.account_name }}" aria-label="Account: {{ m.account_name }}"></span>
+      <span class="from" title="{{ m.from_addr }}">{{ m.sender_name or '(unknown sender)' }}</span>
+      <time class="date" datetime="{{ m.date.isoformat() }}">{{ fmt_date(m.date) }}</time>
+      <span class="subject">{% if not m.is_read %}<span class="visually-hidden">Unread: </span>{% endif %}<span class="subject-text">{{ m.subject or '(no subject)' }}</span></span>
+      <span class="preview">{{ m.preview }}</span>
+      <span class="icons">
+        {% if m.has_attachments %}<span class="icon attachment" role="img" aria-label="Has attachment" title="Has attachment"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10.5 4.5v6a2.5 2.5 0 0 1-5 0v-7a1.5 1.5 0 0 1 3 0v6.5a.5.5 0 0 1-1 0V4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span>{% endif %}
+        {% if m.is_flagged %}<span class="icon flag" role="img" aria-label="Flagged" title="Flagged"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 14V2.5h8l-1.5 3 1.5 3h-8" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/></svg></span>{% endif %}
+      </span>
+      <span class="tags"></span>
+    </button>
+  </div>
+</div>
+{% endfor %}
+{% if more_url %}
+<div role="row" class="load-more-row">
+  <div role="gridcell">
+    <button type="button" class="load-more" hx-get="{{ more_url }}" hx-target="closest .load-more-row"
+            hx-swap="outerHTML">Load more</button>
+  </div>
+</div>
+{% endif %}

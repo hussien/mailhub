@@ -1,0 +1,33 @@
+<ul class="folder-roles" aria-label="All accounts">
+  {% for role, label, unread in roles %}
+  <li>
+    <a href="#" class="folder-link" data-folder-key="role-{{ role }}"
+       hx-get="{{ role_url(role) }}" hx-target="#message-list" hx-swap="outerHTML">
+      <span class="name">{{ label }}</span>
+      {% if unread %}<span class="count" aria-label="{{ unread }} unread">{{ unread }}</span>{% endif %}
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% for acct in summary.accounts %}
+<details class="account-folders" data-account-id="{{ acct.account_id }}">
+  <summary title="{{ acct.email }}">
+    <span class="dot" style="background-color: {{ acct.color }}" aria-hidden="true"></span>
+    <span class="name">{{ acct.name }}</span>
+    {% if acct.unread %}<span class="count" aria-label="{{ acct.unread }} unread">{{ acct.unread }}</span>{% endif %}
+  </summary>
+  <ul>
+    {% for f in acct.folders %}
+    <li style="--depth: {{ f.depth }}">
+      <a href="#" class="folder-link" data-folder-key="folder-{{ f.id }}" title="{{ f.name }}"
+         hx-get="/ui/inbox/list?folder_id={{ f.id }}" hx-target="#message-list" hx-swap="outerHTML">
+        <span class="name">{{ f.label }}</span>
+        {% if f.unread %}<span class="count" aria-label="{{ f.unread }} unread">{{ f.unread }}</span>{% endif %}
+      </a>
+    </li>
+    {% else %}
+    <li class="empty">No folders yet.</li>
+    {% endfor %}
+  </ul>
+</details>
+{% endfor %}

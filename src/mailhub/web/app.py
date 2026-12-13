@@ -40,6 +40,7 @@ from mailhub.sync.outbox import Outbox
 from mailhub.sync.worker import AccountWorker
 from mailhub.web import pages
 from mailhub.web.api import accounts as accounts_api
+from mailhub.web.api import messages as messages_api
 from mailhub.web.security import CSRF_COOKIE, SESSION_COOKIE, SecurityGuard, _eq
 from mailhub.web.templating import STATIC_DIR
 
@@ -169,6 +170,7 @@ def create_app(
         return resp
 
     app.include_router(accounts_api.router, prefix="/api/v1")
+    app.include_router(messages_api.router, prefix="/api/v1")
     app.include_router(pages.router)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app
