@@ -710,10 +710,18 @@ class DesktopShell(QMainWindow):
         elif event.kind == "web.refresh":
             aid = event.data.get("account_id")
             self._busEvent.emit(event.kind, aid if isinstance(aid, int) else None)
+        elif event.kind == "web.fetch" and isinstance(event.data.get("account_id"), int):
+            self._busEvent.emit(event.kind, dict(event.data))
 
     @Slot(str, object)
-    def _on_bus(self, kind: str, account_id: int | None) -> None:
+    def _on_bus(self, kind: str, account_id: Any) -> None:
         if self._closing:
+            return
+        if kind == "web.fetch" and isinstance(account_id, dict):
+            # The reader opened a copy whose text is not here: get that message now.
+            c = self.collectors.get(int(account_id["account_id"]))
+            if c is not None:
+                c.fetch_now(account_id)
             return
         if kind == "account.removed" and account_id is not None:
             self.drop_account(account_id)

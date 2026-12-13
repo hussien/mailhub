@@ -387,8 +387,68 @@ def test_t_web_48_open_in_outlook_at_the_message(app: Any, browser: TestClient) 
     assert f'data-web-open-url="{url}"' in html and f'href="{url}"' in html
     # Another account's message gives no address.
     assert "data-web-open-url" not in browser.get(f"/ui/web/{wid}?open=999").text
-    # The reader without a collected body says so.
+    # The reader without a collected body says how to get it.
     view = browser.get(f"/ui/reader/{mid}").text
-    assert "Only the preview has been collected" in view
+    assert "uv run mailhub --window" in view
     with app.state.mh.sessions() as s:
         assert s.get(MessageBody, mid) is None
+
+
+def test_t_web_49_opening_a_copy_fetches_its_text(app: Any, browser: TestClient) -> None:
+    """The reader asks the desktop window for a copy's text, shows a loading state, gives
+    the reason when Outlook would not show it, and follows the conversation row's
+    replacement once the message arrives."""
+    wid = _web(browser, app)
+    api = _api(app)
+    # Outlook's list gave no item id: the conversation id opens the message.
+    post(api, wid, [conv("c1", "Grant", "2026-01-01T08:00:00Z", open_id=None)])
+    copy = rows(app, wid)[0]
+    assert copy.web_open_id == "c1"
+    events: list[Event] = []
+    app.state.mh.bus.subscribe(events.append)
+
+    # No desktop window: say how to start it, ask nothing.
+    view = browser.get(f"/ui/reader/{copy.id}").text
+    assert "uv run mailhub --window" in view
+    assert not [e for e in events if e.kind == "web.fetch"]
+
+    app.state.mh.accounts.desktop_attached = True
+    view = browser.get(f"/ui/reader/{copy.id}").text
+    assert "data-web-fetching" in view and f"/ui/reader/{copy.id}?wait=1" in view
+    fetches = [e.data for e in events if e.kind == "web.fetch"]
+    assert len(fetches) == 1
+    assert fetches[0]["open_id"] == "c1" and fetches[0]["remote_id"] == "conv:c1"
+    assert fetches[0]["record"]["conversation_id"] == "c1"
+    # Polling does not ask again; after 30 polls the reader offers to try again.
+    browser.get(f"/ui/reader/{copy.id}?wait=1")
+    assert len([e for e in events if e.kind == "web.fetch"]) == 1
+    slow = browser.get(f"/ui/reader/{copy.id}?wait=30").text
+    assert "data-web-fetching" not in slow and "?retry=1" in slow
+
+    # The window could not get it: the reader says why, and Try again asks once more.
+    r = api.post(
+        f"/api/v1/web-accounts/{wid}/item-failed",
+        json={"remote_id": "conv:c1", "detail": "Outlook showed no message  (page: x)"},
+    )
+    assert r.status_code == 204
+    view = browser.get(f"/ui/reader/{copy.id}?wait=2").text
+    assert "Outlook showed no message (page: x)" in view and "?retry=1" in view
+    browser.get(f"/ui/reader/{copy.id}?retry=1")
+    assert len([e for e in events if e.kind == "web.fetch"]) == 2
+    # Another account's message is refused.
+    r = api.post(
+        "/api/v1/web-accounts/999/item-failed", json={"remote_id": "conv:c1", "detail": "x"}
+    )
+    assert r.status_code == 404
+
+    # The message arrives: the conversation row is replaced, and the reader still polling
+    # the old row shows the message's text.
+    post(api, wid, [item("i1", "c1", "Grant", "2026-01-01T08:00:00Z", "<p>Full text</p>")])
+    (msg,) = rows(app, wid)
+    assert msg.remote_id == "i1" and msg.body_fetched
+    assert app.state.mh.web_mail.replacement(copy.id) == msg.id
+    view = browser.get(f"/ui/reader/{copy.id}?wait=3").text
+    assert "data-web-fetching" not in view and "reader-frame" in view
+    assert any(e.kind == "web.body" for e in events)
+    # Still read-only: Outlook's read state is kept.
+    assert not rows(app, wid)[0].is_read

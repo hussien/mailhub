@@ -18,6 +18,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse
 from markupsafe import Markup
 
+from mailhub.domain.errors import NotFound
 from mailhub.domain.richtext import collapse_quotes
 from mailhub.domain.sanitize import linkify, sanitize_html
 from mailhub.services.reader import BodyState, ReaderService, ReaderView
@@ -64,9 +65,31 @@ render_view = _render_view  # used by the tags pages to answer with the reader p
 
 
 @router.get("/ui/reader/{message_id}", response_class=HTMLResponse)
-async def reader(request: Request, message_id: int, remote: Remote = False) -> HTMLResponse:
-    view = await reader_service(request).open(message_id)
-    return _render_view(request, view, remote=remote)
+async def reader(
+    request: Request, message_id: int, remote: Remote = False, wait: int = 0, retry: bool = False
+) -> HTMLResponse:
+    """``wait``: how often the pane already asked again while a read-only Outlook copy's text
+    is being fetched; ``retry``: ask Outlook again after a failure."""
+    try:
+        view = await reader_service(request).open(message_id, mark_read=wait == 0)
+    except NotFound:
+        # An Outlook conversation row is replaced by its messages once they are collected.
+        newer = request.app.state.mh.web_mail.replacement(message_id)
+        if newer is None:
+            raise
+        view = await reader_service(request).open(newer, mark_read=False)
+        message_id = newer
+    extra: dict[str, Any] = {}
+    if view.read_only and view.state is not BodyState.READY:
+        req = request.app.state.mh.web_mail.request_body(message_id, retry=retry)
+        if req.state == "ready":  # arrived just now
+            view = reader_service(request).view(message_id)
+        else:
+            extra = {"web_body": req, "wait": max(0, min(wait, WAIT_POLLS))}
+    return _render_view(request, view, remote=remote, extra=extra)
+
+
+WAIT_POLLS = 30  # the pane asks every 2 s while the text is fetched: about a minute
 
 
 @router.get("/ui/reader/{message_id}/frame", response_class=HTMLResponse)

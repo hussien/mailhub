@@ -73,7 +73,26 @@
   </section>
   {% endif %}
 
-  {% if v.state.value != "ready" %}
+  {% if web_body %}
+  {% if web_body.state == "fetching" and wait < 30 %}
+  <div class="reader-state reader-fetching" role="status" data-web-fetching
+       hx-get="/ui/reader/{{ v.message_id }}?wait={{ wait + 1 }}" hx-trigger="load delay:2s"
+       hx-target="#reader" hx-swap="innerHTML">
+    <span class="spinner" aria-hidden="true"></span> Getting this message from Outlook…
+  </div>
+  {% elif web_body.state == "fetching" %}
+  <div class="reader-state" role="status" data-web-slow>Outlook has not sent this message yet.
+    <button type="button" class="link" hx-get="/ui/reader/{{ v.message_id }}?retry=1" hx-target="#reader">Try again</button></div>
+  {% elif web_body.state == "no_window" %}
+  <div class="reader-state" role="status" data-web-no-window>The full message comes from Outlook
+    through mailhub's desktop window. Start it with <code>uv run mailhub --window</code>, then open
+    the message again.</div>
+  {% else %}
+  <div class="reader-state" role="alert" data-web-failed>mailhub could not get this message from
+    Outlook: {{ web_body.detail }}
+    <button type="button" class="link" hx-get="/ui/reader/{{ v.message_id }}?retry=1" hx-target="#reader">Try again</button></div>
+  {% endif %}
+  {% elif v.state.value != "ready" %}
   <div class="reader-state reader-state-{{ v.state.value }}" role="status">{{ v.state_detail }}</div>
   {% elif v.has_html %}
   {% if remote_blocked and not remote %}

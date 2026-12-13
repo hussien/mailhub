@@ -3,6 +3,7 @@ and the fake Outlook site, with no stand-ins (T-WEB-50 and up)."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -70,3 +71,39 @@ def test_t_web_50_collect_refresh_and_open_in_outlook(desktop: Desktop) -> None:
     want = item_url(base, "inbox", "ITEM1+x/=")
     wait_until(lambda: av.page.url().toString() == want, 20, "the overlay at the message")
     assert c.view.page() is not av.page  # the collector never used the visible page
+
+
+def test_t_web_51_opening_a_grey_row_fetches_its_text_now(desktop: Desktop) -> None:
+    """Outlook's list gives no item ids (only conversation ids), and the periodic round has not
+    reached the message: opening it in the reader gets its text right away."""
+    desktop.fake.list_item_ids = False
+    wid = desktop.add_web("Concordia")
+    slow = replace(FAST, item_pause=30.0)  # the round itself would take very long
+    desktop.open_window(collector_timings=slow)
+    c = wait_until(lambda: desktop.win.collectors.get(wid), 20, "the collector")
+    conv = wait_until(
+        lambda: _rows(desktop, wid).get("conv:CONV3"), 60, "the conversation row of CONV3"
+    )
+    assert conv.web_open_id == "CONV3" and not conv.body_fetched
+    desktop.go("/")
+    click = (
+        "(() => { const b = document.querySelector("
+        f"'.msg-row[data-message-id=\"{conv.id}\"] .msg-open'); if (b) b.click(); return !!b; }})()"
+    )
+
+    def opened() -> bool:
+        # The list reloads while mail is collected: click again until the reader shows it.
+        if run_js(desktop.win.page, "!!document.querySelector('#reader .reader')"):
+            return True
+        run_js(desktop.win.page, click)
+        return False
+
+    wait_until(opened, 30, "the message open in the reader")
+    # The reader shows the message once it is here, without being opened again.
+    wait_until(
+        lambda: run_js(desktop.win.page, "!!document.querySelector('#reader .reader-frame')"),
+        60,
+        "the message text in the reader",
+    )
+    assert any(n.endswith("/id/CONV3") for n in c.navigations)
+    assert any(m.body_fetched for m in _rows(desktop, wid).values() if m.thread_key == "owa:CONV3")

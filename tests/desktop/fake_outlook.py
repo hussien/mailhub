@@ -300,7 +300,10 @@ class _Handler(BaseHTTPRequestHandler):
             offset = int(paging.get("Offset", 0))
             convs = srv.conversations[offset : offset + srv.page_size]
             root = {
-                "Conversations": [c.owa() for c in convs],
+                "Conversations": [
+                    {k: v for k, v in c.owa().items() if k != "ItemIds" or srv.list_item_ids}
+                    for c in convs
+                ],
                 "TotalConversationsInView": len(srv.conversations),
                 "IncludesLastItemInRange": offset + srv.page_size >= len(srv.conversations),
             }
@@ -369,9 +372,12 @@ class FakeOutlookServer(ThreadingHTTPServer):
         self.mail_mode = "json"
         self.page_size = 25
         self.items_from_page = False  # opened messages shown without GetConversationItems
+        self.list_item_ids = True  # False: like Outlook's list, no ItemIds (open by conversation)
 
     def find(self, item_id: str) -> tuple[FakeConversation, FakeItem] | None:
         for c in self.conversations:
+            if c.id == item_id:  # Outlook opens a conversation by its id too
+                return c, c.last
             for i in c.items:
                 if i.id == item_id:
                     return c, i

@@ -31,3 +31,9 @@
 .reader-notice { padding: 16px; color: var(--muted); }
 .reader-read-only { margin: 8px 0 0; padding: 6px 10px; border-radius: var(--radius); font-size: 13px;
   color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }
+
+.reader-fetching { display: flex; align-items: center; gap: 8px; }
+.reader-fetching .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line);
+  border-top-color: var(--accent); animation: mh-spin 0.8s linear infinite; }
+@keyframes mh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .reader-fetching .spinner { animation: none; } }

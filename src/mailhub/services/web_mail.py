@@ -13,6 +13,7 @@ Collection runs only while the desktop window is open. Its health is kept on the
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -58,11 +59,21 @@ class IngestResult:
     inserted: int = 0
     updated: int = 0
     deleted: int = 0
+    bodies: list[int] = field(default_factory=list)  # message ids whose text arrived
     need_items: list[tuple[str, str]] = field(default_factory=list)  # (remote_id, open_id)
 
     @property
     def changed(self) -> bool:
         return bool(self.inserted or self.updated or self.deleted)
+
+
+@dataclass(frozen=True)
+class BodyRequest:
+    """What the reader shows for a copy without its text: "ready", "fetching" (asked the
+    desktop window), "no_window" (it is not open) or "failed" (with the reason)."""
+
+    state: str
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -118,6 +129,10 @@ class WebMailService:
         self.allow_loopback_http = allow_loopback_http
         self.interval = interval
         self._attached = attached
+        self._lock = threading.Lock()  # failures are reported from the desktop window's thread
+        self._asked: dict[int, datetime] = {}  # message id -> when its text was asked for
+        self._item_errors: dict[tuple[int, str], str] = {}
+        self._replaced: dict[int, int] = {}  # conversation row id -> its newest message id
 
     @property
     def desktop_attached(self) -> bool:
@@ -196,6 +211,80 @@ class WebMailService:
                 return None
             return item_url(base, folder.remote_id, open_id)
 
+    def request_body(self, message_id: int, *, retry: bool = False) -> BodyRequest:
+        """The reader opened a copy whose text is not here yet: ask the desktop window to get
+        it from Outlook now (once a minute at most). Says what the reader should show."""
+        with self._sessions() as s:
+            m = s.get(Message, message_id)
+            if m is None:
+                raise NotFound("message not found")
+            a = self._web(s, m.account_id)
+            if m.body_fetched:
+                return BodyRequest("ready")
+            if retry:
+                with self._lock:
+                    self._item_errors.pop((a.id, m.remote_id), None)
+                    self._asked.pop(message_id, None)
+            error = self._item_errors.get((a.id, m.remote_id))
+            if error is not None:
+                return BodyRequest("failed", error)
+            open_id = m.web_open_id or (m.thread_key or "")[4:] or None
+            if not open_id or self._base(a) is None:
+                return BodyRequest("failed", "Outlook gave no link to this message.")
+            if not self.desktop_attached:
+                return BodyRequest("no_window")
+            record = {
+                "remote_id": m.remote_id,
+                "conversation_id": (m.thread_key or "")[4:] or None,
+                "open_id": open_id,
+                "subject": m.subject,
+                "date": m.date.isoformat(),
+                "preview": m.preview,
+                "is_read": m.is_read,
+                "is_flagged": m.is_flagged,
+                "has_attachments": m.has_attachments,
+            }
+            account_id = a.id
+        now = self._clock.now()
+        with self._lock:
+            last = self._asked.get(message_id)
+            if last is not None and now - last < timedelta(seconds=60):
+                return BodyRequest("fetching")
+            self._asked[message_id] = now
+        self._bus.publish(
+            "web.fetch",
+            account_id=account_id,
+            remote_id=record["remote_id"],
+            open_id=open_id,
+            record=record,
+        )
+        return BodyRequest("fetching")
+
+    def replacement(self, message_id: int) -> int | None:
+        """The message that took the place of a conversation row that is gone, if any."""
+        with self._lock:
+            seen: set[int] = set()
+            while message_id in self._replaced and message_id not in seen:
+                seen.add(message_id)
+                message_id = self._replaced[message_id]
+            return message_id if seen else None
+
+    def item_failed(self, account_id: int, remote_id: str, detail: str) -> None:
+        """The desktop window could not get a message's text from Outlook."""
+        detail = " ".join(detail.split())[:500] or "Outlook did not show this message."
+        with self._sessions() as s:
+            self._web(s, account_id)
+            mid = s.scalar(
+                select(Message.id).where(
+                    Message.account_id == account_id, Message.remote_id == remote_id
+                )
+            )
+        with self._lock:
+            self._item_errors[(account_id, remote_id)] = detail
+            if mid is not None:
+                self._asked.pop(mid, None)
+        self._bus.publish("web.body", account_id=account_id, message_ids=[mid] if mid else [])
+
     def request_refresh(self, account_id: int | None = None) -> bool:
         """Ask the desktop window to collect now. False when no window is open to do it."""
         self._bus.publish("web.refresh", account_id=account_id)
@@ -240,6 +329,8 @@ class WebMailService:
             by_remote = {m.remote_id: m for m in rows}
             now = self._clock.now()
             inserted: list[Message] = []
+            bodied: list[Message] = []
+            replaced: dict[int, Message] = {}  # conversation row id -> a message of it
             for cm in batch.messages:
                 m = by_remote.get(cm.remote_id)
                 if m is None:
@@ -251,10 +342,13 @@ class WebMailService:
                     result.updated += 1
                 if cm.body is not None:
                     self._store_body(s, m, cm, now)
+                    bodied.append(m)
                 if not cm.is_conversation and cm.conversation_id:
                     # The conversation's own messages are here: its stand-in row goes.
                     placeholder = by_remote.pop(CONV_PREFIX + cm.conversation_id, None)
                     if placeholder is not None:
+                        s.flush()
+                        replaced[placeholder.id] = m
                         self._move_tags(s, placeholder.id, m.id)
                         self._drop(s, [placeholder])
                         result.deleted += 1
@@ -276,6 +370,15 @@ class WebMailService:
                     retain_tags(s, [m.id for m in gone], now)
                     self._drop(s, gone)
                     result.deleted += len(gone)
+            s.flush()
+            # A reader showing the conversation row goes on to its newest message.
+            for old, m in replaced.items():
+                conv = [x for x in by_remote.values() if x.thread_key == m.thread_key]
+                newest = max(conv or [m], key=lambda x: x.date)
+                with self._lock:
+                    self._replaced[old] = newest.id
+            result.bodies = [m.id for m in bodied]
+            batch_ids_with_body = [m.remote_id for m in bodied]
             result.need_items = [
                 (m.remote_id, m.web_open_id or m.remote_id)
                 for m in s.scalars(
@@ -291,6 +394,11 @@ class WebMailService:
             ]
         if result.changed:
             self._bus.publish("mail.changed", account_id=account_id, message_ids=[])
+        if result.bodies:
+            with self._lock:
+                for rid in batch_ids_with_body:
+                    self._item_errors.pop((account_id, rid), None)
+            self._bus.publish("web.body", account_id=account_id, message_ids=result.bodies)
         return result
 
     def _insert(self, s: Session, a: Account, folder: Folder, cm: CollectedMessage) -> Message:
@@ -310,7 +418,8 @@ class WebMailService:
             is_flagged=cm.is_flagged,
             has_attachments=cm.has_attachments,
             body_fetched=False,
-            web_open_id=cm.open_id,
+            # Outlook opens a conversation by its id too (its own addresses use it).
+            web_open_id=cm.open_id or cm.conversation_id,
         )
         s.add(m)
         return m
@@ -325,7 +434,7 @@ class WebMailService:
             "subject": cm.subject or m.subject,
             "date": cm.date if cm.is_conversation else m.date,  # a thread's newest message
             "preview": cm.preview or m.preview,
-            "web_open_id": cm.open_id or m.web_open_id,
+            "web_open_id": cm.open_id or m.web_open_id or cm.conversation_id,
         }
         if cm.sender.email or cm.sender.name:
             values["from_addr"] = cm.sender.header()

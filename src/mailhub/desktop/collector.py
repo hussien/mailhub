@@ -41,6 +41,7 @@ from mailhub.desktop.collect_plan import (
     NeedItem,
     Record,
     batch,
+    clean_record,
     item_records,
     list_batches,
     merge,
@@ -211,6 +212,7 @@ class WebCollector(QObject):
         self._known: dict[str, Record] = {}
         self._folder_ids: dict[str, tuple[str, ...]] = {}
         self._failed: Counter[str] = Counter()
+        self._urgent: list[tuple[NeedItem, Record | None]] = []  # asked for by the reader
         self.rounds_started = 0
         self.rounds_done = 0
         self.navigations: list[str] = []  # every address this collector loaded (tests, logs)
@@ -241,6 +243,24 @@ class WebCollector(QObject):
         self.rounds_started += 1
         self._gen = self._round(first=self.rounds_started == 1)
         self._step(None)
+
+    def fetch_now(self, request: dict[str, Any]) -> None:
+        """Get one message's text now (the reader opened it): ahead of everything else in the
+        round that is running, or in a short round of its own."""
+        remote_id, open_id = request.get("remote_id"), request.get("open_id")
+        if self._stopped or not isinstance(remote_id, str) or not isinstance(open_id, str):
+            return
+        known = clean_record(request.get("record"))
+        if all(n.remote_id != remote_id for n, _ in self._urgent):
+            self._urgent.append((NeedItem(remote_id, open_id), known))
+        self._failed.pop(remote_id, None)
+        if self._gen is None:
+            self._gen = self._urgent_round()
+            self._step(None)
+
+    def _urgent_round(self) -> Round:
+        collected = f"/api/v1/web-accounts/{self.account.id}/collected"
+        yield from self._collect_items([], collected)
 
     def stop(self) -> None:
         """Stop collecting and delete the hidden page (before the account's profile goes)."""
@@ -438,13 +458,35 @@ class WebCollector(QObject):
     def _lists(self) -> list[Capture]:
         return [c for _, c in self._captures if c.kind == "list"]
 
+    def _next_item(self, need: list[NeedItem]) -> tuple[NeedItem, bool] | None:
+        """The next message to open: one the reader asked for first, then the round's list."""
+        if self._urgent:
+            item, known = self._urgent.pop(0)
+            if known is not None and item.remote_id not in self._known:
+                self._known[item.remote_id] = known
+            return item, True
+        while need:
+            item = need.pop(0)
+            if self._failed[item.remote_id] < 2:
+                return item, False
+        return None
+
+    def _pause(self, seconds: float) -> Round:
+        """Wait between two opened messages, but not when the reader asks for one."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not self._urgent:
+            yield self._sleep(min(self.t.poll, max(0.0, end - time.monotonic())))
+
     def _collect_items(self, need: list[NeedItem], collected: str) -> Round:
         opened = 0
-        for item in need:
-            if self._failed[item.remote_id] >= 2:
-                continue
-            if opened:
-                yield self._sleep(self.t.item_pause)
+        need = list(need)
+        while (picked := self._next_item(need)) is not None:
+            item, urgent = picked
+            if opened and not urgent:
+                yield from self._pause(self.t.item_pause)
+                if self._urgent:  # the reader asked for a message meanwhile: that one first
+                    need.insert(0, item)
+                    continue
             opened += 1
             mark = len(self._captures)
             yield self._load(item_url(self.base, FOLDER, item.open_id))
@@ -470,6 +512,21 @@ class WebCollector(QObject):
                     return
                 continue
             self._failed[item.remote_id] += 1
+            if urgent or self._failed[item.remote_id] >= 2:
+                # Tell the reader (and the person) why, with what the page showed.
+                seen = len(captures)
+                why = (
+                    f"Outlook answered but its reply had no text for this message ({seen})"
+                    if captures
+                    else "the message did not open in Outlook"
+                )
+                detail = yield from self._diagnose(why)
+                self._poster(
+                    "POST",
+                    f"/api/v1/web-accounts/{self.account.id}/item-failed",
+                    {"remote_id": item.remote_id, "detail": detail},
+                    lambda _: None,
+                )
 
 
 def _json(raw: Any) -> dict[str, Any]:

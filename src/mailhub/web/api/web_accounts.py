@@ -161,3 +161,13 @@ def collect_status(account_id: int, body: CollectStatusIn, request: Request) -> 
 @router.post("/web-accounts/refresh")
 def refresh(body: RefreshIn, request: Request) -> RefreshOut:
     return RefreshOut(window_open=_mail(request).request_refresh(body.account_id))
+
+
+class ItemFailedIn(BaseModel):
+    remote_id: str = Field(min_length=1, max_length=500)
+    detail: str = Field(default="", max_length=2000)
+
+
+@router.post("/web-accounts/{account_id}/item-failed", status_code=204)
+def item_failed(account_id: int, body: ItemFailedIn, request: Request) -> None:
+    _mail(request).item_failed(account_id, body.remote_id, body.detail)
