@@ -12,8 +12,10 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, TypeGuard
+from urllib.parse import urlsplit
 
 from mailhub.domain.errors import ValidationError
+from mailhub.domain.web_accounts import OUTLOOK_HOSTS
 from mailhub.domain.web_mail import CONV_PREFIX, MAX_BATCH, MAX_ID, parse_message
 
 FOLDER = "inbox"
@@ -255,3 +257,19 @@ def parse_targets(response: Any) -> list[Target]:
             interval = 900
         out.append(Target(aid, base, float(interval)))
     return out
+
+
+def site_hosts(base: str, extra: tuple[str, ...] = ()) -> tuple[frozenset[str], list[str]]:
+    """The hosts and origins that are the account's site. Outlook on the web moves between its
+    hosts (outlook.office.com sends work and school accounts on to outlook.cloud.microsoft), so
+    for Outlook all of them count. ``extra``: more hosts that count (tests)."""
+    p = urlsplit(base)
+    host = (p.hostname or "").lower()
+    hosts = {host, *(h.lower() for h in extra)}
+    if host in OUTLOOK_HOSTS:
+        hosts |= OUTLOOK_HOSTS
+    port = f":{p.port}" if p.port else ""
+    origins = sorted(
+        f"https://{h}" if h in OUTLOOK_HOSTS else f"{p.scheme}://{h}{port}" for h in hosts if h
+    )
+    return frozenset(h for h in hosts if h), origins

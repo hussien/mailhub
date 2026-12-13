@@ -8,8 +8,17 @@
 (() => {
   if (window.__mailhubCollectorBridge) return;
   window.__mailhubCollectorBridge = true;
-  const active = () => window.location.origin === "__MAILHUB_SITE_ORIGIN__";
+  // Outlook on the web moves between hosts (outlook.office.com -> outlook.cloud.microsoft).
+  const ORIGINS = __MAILHUB_SITE_ORIGINS__;
+  const active = () => ORIGINS.indexOf(window.location.origin) >= 0;
   if (!active()) return;
+
+  const seen = new Set();
+  document.addEventListener("mailhub:seen", (event) => {
+    if (typeof event.detail === "string" && seen.size < 30) seen.add(event.detail);
+  });
+  // The names of the Outlook operations the page called (for the status when nothing is found).
+  window.__mailhubCollectorSeen = () => JSON.stringify(Array.from(seen));
 
   const MAX_DETAIL = 50000000;
   const queue = [];

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import urllib.request
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -247,7 +248,10 @@ def test_t_web_36_sign_in_page_reported(desktop: Desktop) -> None:
     wid, c = _start(desktop, mailhub)
     _round_done(c)
     assert mailhub.batches == []
-    assert mailhub.statuses[-1] == (wid, {"ok": False, "detail": STATUS_SIGN_IN})
+    aid, status = mailhub.statuses[-1]
+    assert aid == wid and status["ok"] is False
+    assert status["detail"].startswith(STATUS_SIGN_IN)
+    assert "(page: localhost/login; Outlook data seen: none)" in status["detail"]
 
 
 def test_t_web_37_empty_list_reported(desktop: Desktop) -> None:
@@ -257,7 +261,12 @@ def test_t_web_37_empty_list_reported(desktop: Desktop) -> None:
     wid, c = _start(desktop, mailhub)
     _round_done(c)
     assert mailhub.batches == []
-    assert mailhub.statuses[-1] == (wid, {"ok": False, "detail": STATUS_EMPTY})
+    aid, status = mailhub.statuses[-1]
+    assert aid == wid and status["ok"] is False
+    assert (
+        status["detail"].startswith(STATUS_EMPTY)
+        and "page: 127.0.0.1/mail/inbox" in status["detail"]
+    )
 
 
 def test_t_web_38_collector_isolated_from_site_and_overlay(desktop: Desktop) -> None:
@@ -319,3 +328,24 @@ def test_t_web_39_collection_turned_off_and_window_closed(desktop: Desktop) -> N
     wait_until(lambda: second.running and second.navigations, 20, "a round in progress")
     desktop.close_window()  # mid-round: pages, then profiles, go without errors
     assert second.stopped
+
+
+def test_t_web_40_outlook_moved_to_another_host(desktop: Desktop) -> None:
+    """outlook.office.com sends work and school accounts on to outlook.cloud.microsoft: the
+    collector follows (here localhost -> 127.0.0.1 stands in for the two hosts)."""
+    desktop.fake.mail_mode = "moved"
+    mailhub = FakeMailhub()
+    url = desktop.fake.base_url.replace("127.0.0.1", "localhost") + "/mail/"
+    wid = desktop.state.web.add(
+        name="Concordia", email="concordia@uni.example", preset="custom", url=url
+    ).id
+    base = collect_base(url, allow_loopback_http=True)
+    mailhub.targets = [{"id": wid, "base": base, "interval": 3600}]
+    timings = replace(FAST, extra_hosts=("127.0.0.1",))
+    desktop.open_window(poster=mailhub, collector_timings=timings)
+    c = wait_until(lambda: desktop.win.collectors.get(wid), 10, "the collector")
+    _round_done(c)
+    assert mailhub.statuses[0] == (wid, {"ok": True, "detail": ""})
+    assert "conv:CONV2" in mailhub.messages("json")
+    assert c.base.startswith("http://127.0.0.1:")  # goes to the new host directly from now on
+    assert mailhub.messages("json")["ITEM1+x/="]["body"]["type"] == "html"

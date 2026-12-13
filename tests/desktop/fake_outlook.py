@@ -115,7 +115,7 @@ function openItem() {{
   xhr.send(JSON.stringify({{__type: "GetConversationItemsJsonRequest:#Exchange",
     Body: {{ItemId: OPEN}}}}));
 }}
-if (MODE === "json") {{
+if (MODE === "json" || MODE === "moved") {{
   document.getElementById("list").addEventListener("scroll", (e) => {{
     const el = e.target;
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 5) page();
@@ -252,6 +252,12 @@ class _Handler(BaseHTTPRequestHandler):
         extra = {}
         if new:
             extra["Set-Cookie"] = f"fake_session={cookie}; Path=/; Max-Age=86400; SameSite=Lax"
+        if srv.mail_mode == "moved" and self.headers.get("Host", "").startswith("localhost"):
+            # Like outlook.office.com sending work accounts on to outlook.cloud.microsoft.
+            port = srv.server_address[1]
+            extra["Location"] = f"http://127.0.0.1:{port}{self.path}"
+            self._send(302, b"", "text/html", extra)
+            return
         if srv.mail_mode == "signin":
             port = srv.server_address[1]
             extra["Location"] = f"http://localhost:{port}/login"
@@ -286,7 +292,7 @@ class _Handler(BaseHTTPRequestHandler):
             request = {}
         srv = self.server
         srv.owa_requests.append(action)
-        if parts.path != "/owa/service.svc" or srv.mail_mode != "json":
+        if parts.path != "/owa/service.svc" or srv.mail_mode not in ("json", "moved"):
             self._send(404, b"not found", "text/plain", {})
             return
         if action == "FindConversation":

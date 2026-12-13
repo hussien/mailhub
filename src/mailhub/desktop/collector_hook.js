@@ -29,6 +29,19 @@
   const MAX_RECORDS = 3000;
   const MAX_DEPTH = 40;
   const SKIP_CLASSES = ["IPM.Appointment", "IPM.Task", "IPM.Contact", "IPM.StickyNote"];
+  // The site's hosts: Outlook on the web moves between outlook.office.com and
+  // outlook.cloud.microsoft (and calls one from the other).
+  const SITE_HOSTS = __MAILHUB_SITE_HOSTS__;
+
+  // For the collection status shown to the user when nothing is found: only the names of the
+  // Outlook operations the page called (never their content).
+  function note(label) {
+    try {
+      document.dispatchEvent(new CustomEvent("mailhub:seen", { detail: String(label).slice(0, 60) }));
+    } catch (e) {
+      // ignore
+    }
+  }
 
   // -- which requests ----------------------------------------------------------------------------
 
@@ -68,12 +81,21 @@
     } catch (e) {
       return null;
     }
-    if (u.origin !== window.location.origin) return null;
+    if (u.origin !== window.location.origin && SITE_HOSTS.indexOf(u.hostname.toLowerCase()) < 0) {
+      return null;
+    }
     const path = u.pathname.toLowerCase();
-    if (path.indexOf("/owa/startupdata.ashx") >= 0) return { kind: "list", offset: 0 };
-    if (path.indexOf("/owa/service.svc") < 0) return null;
+    if (path.indexOf("/owa/startupdata.ashx") >= 0) {
+      note("startupdata");
+      return { kind: "list", offset: 0 };
+    }
+    if (path.indexOf("/owa/service.svc") < 0) {
+      if (path.indexOf("/owa/") >= 0) note(path.split("/").slice(0, 4).join("/"));
+      return null;
+    }
     const action =
       u.searchParams.get("action") || actionHeader || actionFromBody(body) || "";
+    note(action || "service.svc");
     const kind = ACTIONS[action];
     if (!kind) return null;
     return { kind, offset: kind === "list" ? offsetOf(body) : 0 };

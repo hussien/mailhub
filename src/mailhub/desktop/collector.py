@@ -48,9 +48,10 @@ from mailhub.desktop.collect_plan import (
     parse_capture,
     parse_need_items,
     row_records,
+    site_hosts,
 )
 from mailhub.desktop.shell import WebPage, _delete_now
-from mailhub.domain.web_mail import MAX_BATCH, folder_url, item_url
+from mailhub.domain.web_mail import MAX_BATCH, collect_base, folder_url, item_url
 
 if TYPE_CHECKING:
     from mailhub.desktop.shell import WebAccountView
@@ -85,6 +86,7 @@ class CollectorTimings:
     backfill_scrolls: int = 8  # first round: scroll the list this often for older mail
     backfill_max: int = 300  # ... until this many conversations are known
     min_interval: float = 60.0
+    extra_hosts: tuple[str, ...] = ()  # tests: more hosts that count as the account's site
 
 
 class _Sink(QObject):
@@ -159,6 +161,9 @@ class WebCollector(QObject):
         p = urlsplit(base)
         self.site_host = (p.hostname or "").lower()
         self.site_origin = f"{p.scheme}://{p.netloc}".lower()
+        # Outlook on the web redirects between its hosts (outlook.office.com now sends work and
+        # school accounts to outlook.cloud.microsoft): all of them are the same site.
+        self.site_hosts, origins = site_hosts(base, self.t.extra_hosts)
 
         # A real window that is never on screen: Chromium lays out and runs it like a shown one.
         self.view = QWebEngineView(account.shell)
@@ -172,12 +177,17 @@ class WebCollector(QObject):
         self.channel = QWebChannel(self.page)
         self.channel.registerObject("mailhubCollector", self._sink)
         self.page.setWebChannel(self.channel, APP_WORLD)
-        bridge = BRIDGE_JS.read_text("utf-8").replace("__MAILHUB_SITE_ORIGIN__", self.site_origin)
+        bridge = BRIDGE_JS.read_text("utf-8").replace(
+            "__MAILHUB_SITE_ORIGINS__", json.dumps(sorted(origins))
+        )
+        hook = HOOK_JS.read_text("utf-8").replace(
+            "__MAILHUB_SITE_HOSTS__", json.dumps(sorted(self.site_hosts))
+        )
         scripts = self.page.scripts()
         scripts.insert(
             _script(
                 "mailhub-collector-hook",
-                HOOK_JS.read_text("utf-8"),
+                hook,
                 QWebEngineScript.ScriptWorldId.MainWorld,
             )
         )
@@ -307,7 +317,31 @@ class WebCollector(QObject):
     def _off_site(self) -> bool:
         """The page left the account's site (Microsoft sign-in, for one)."""
         host = self.page.url().host().lower()
-        return bool(host) and host != self.site_host
+        return bool(host) and host not in self.site_hosts
+
+    def _follow_redirect(self) -> None:
+        """When Outlook moved to another of its hosts, go there directly from now on."""
+        url = self.page.url()
+        host = url.host().lower()
+        if host and host != urlsplit(self.base).hostname and host in self.site_hosts:
+            moved = collect_base(url.toString(), allow_loopback_http=bool(self.t.extra_hosts))
+            moved = moved or ""
+            if moved:
+                log.info("web account %s: Outlook is at %s now", self.account.id, host)
+                self.base = moved
+
+    def _diagnose(self, detail: str) -> Generator[Waiter, Any, str]:
+        """``detail`` plus where the page was and which Outlook operations it called (names
+        only), so a problem can be reported and fixed."""
+        raw = yield self._js("window.__mailhubCollectorSeen && __mailhubCollectorSeen()")
+        try:
+            seen = [str(x) for x in json.loads(raw)] if isinstance(raw, str) and raw else []
+        except ValueError:
+            seen = []
+        url = self.page.url()
+        where = f"{url.host()}{url.path()}"[:120]
+        ops = ", ".join(seen[:12]) or "none"
+        return f"{detail} (page: {where}; Outlook data seen: {ops})"
 
     def _captured(self, payload: str) -> None:
         if self._stopped or self._gen is None or self._off_site():
@@ -355,8 +389,9 @@ class WebCollector(QObject):
         self._captures.clear()
         loaded = yield self._load(folder_url(self.base, FOLDER))
         if self._off_site():
-            self._status(False, STATUS_SIGN_IN)
+            self._status(False, (yield from self._diagnose(STATUS_SIGN_IN)))
             return
+        self._follow_redirect()
         yield from self._wait("list", self.t.json_timeout, self.t.quiet)
         if first and self._captures:
             for _ in range(self.t.backfill_scrolls):
@@ -380,11 +415,12 @@ class WebCollector(QObject):
             raw = yield self._js("window.__mailhubCollectorRows && __mailhubCollectorRows()")
             page = _json(raw)
             if not page.get("list"):
-                self._status(False, STATUS_SIGN_IN if loaded else STATUS_LOAD)
+                why = STATUS_SIGN_IN if loaded else STATUS_LOAD
+                self._status(False, (yield from self._diagnose(why)))
                 return
             rows = row_records(page.get("rows"), self._clock.now())
             if not rows:
-                self._status(False, STATUS_EMPTY)
+                self._status(False, (yield from self._diagnose(STATUS_EMPTY)))
                 return
             self._remember(rows)
             batches = [batch([r.message for r in rows], "page", None)]

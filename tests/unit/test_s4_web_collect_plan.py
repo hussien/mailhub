@@ -150,3 +150,15 @@ def test_t_web_32_need_items_and_targets_checked() -> None:
     )
     assert [(t.id, t.interval) for t in targets] == [(3, 600.0), (4, 900.0)]
     assert parse_targets({"not": "a list"}) == []
+
+
+def test_t_web_40_outlook_hosts_are_one_site() -> None:
+    from mailhub.desktop.collect_plan import site_hosts
+
+    hosts, origins = site_hosts("https://outlook.office.com/mail")
+    assert {"outlook.office.com", "outlook.cloud.microsoft", "outlook.office365.com"} <= hosts
+    assert "https://outlook.cloud.microsoft" in origins and "login.microsoftonline.com" not in hosts
+    hosts, origins = site_hosts("http://127.0.0.1:8123/mail", ("localhost",))
+    assert hosts == {"127.0.0.1", "localhost"}
+    assert origins == ["http://127.0.0.1:8123", "http://localhost:8123"]
+    assert site_hosts("https://webmail.example.org/mail")[0] == {"webmail.example.org"}
