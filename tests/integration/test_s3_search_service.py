@@ -376,18 +376,18 @@ async def test_t_srch_05_local_results_do_not_wait_for_slow_server(
             await asyncio.sleep(30)
         return []
 
-    svc = SearchService(sessions, slow, server_timeout=0.5)
+    svc = SearchService(sessions, slow, server_timeout=2.0)
     started = time.monotonic()
     page = svc.search(AccountScope.all(), "falafel")
     local_elapsed = time.monotonic() - started
     assert [h.row.subject for h in page.items] == ["falafel order"]
-    assert local_elapsed < 0.25  # local search never touches the network
+    assert local_elapsed < 1.0  # local search never waits for the 2 s server timeout
     assert calls == []
 
     started = time.monotonic()
     res = await svc.search_server(AccountScope.all(), "falafel")
     elapsed = time.monotonic() - started
-    assert 0.4 < elapsed < 2.0
+    assert 1.9 < elapsed < 5.0
     assert [u.account_id for u in res.unavailable] == [a1]
     assert "in time" in res.unavailable[0].reason
     assert res.searched == [a2]

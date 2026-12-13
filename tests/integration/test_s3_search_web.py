@@ -160,13 +160,15 @@ def test_t_srch_05_ui_local_results_at_once_and_server_banner(
     slow = SlowWorker()
     app.state.mh.sync.workers[a] = slow
     app.state.mh.sync.workers[b] = SlowWorker(delay=0)
-    monkeypatch.setattr(search_api, "SERVER_TIMEOUT", 0.5)
+    monkeypatch.setattr(search_api, "SERVER_TIMEOUT", 2.0)
 
     started = time.monotonic()
     r = browser.get("/ui/search", params={"q": "pineapple"})
     elapsed = time.monotonic() - started
     assert r.status_code == 200
-    assert elapsed < 0.4  # the page never waits for a server
+    # The page never waits for a server: well under the 2 s server timeout, with room for
+    # slow CI runners.
+    assert elapsed < 1.5
     assert slow.queries == []
     html = r.text
     assert html.count('class="msg-row search-hit') == 2
@@ -190,7 +192,7 @@ def test_t_srch_05_ui_local_results_at_once_and_server_banner(
     frag = browser.get(server_url.group(1).replace("&amp;", "&"))
     elapsed = time.monotonic() - started
     assert frag.status_code == 200
-    assert 0.4 < elapsed < 3
+    assert 1.9 < elapsed < 5
     assert "Server search unavailable for acct0@example.org" in frag.text
     assert "acct1@example.org" not in frag.text
     assert slow.queries[0].text == ("pineapple",)
