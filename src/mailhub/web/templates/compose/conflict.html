@@ -1,0 +1,12 @@
+{# Shown when a save hits a newer copy (another tab). The user's text stays in the form. #}
+<div id="compose-conflict" class="compose-conflict" role="alert"{% if not message %} hidden{% endif %}
+     data-current="{{ current_json or '' }}">
+  <p class="compose-conflict-text">{{ message or "This draft was changed somewhere else (another tab?)." }} Your text is kept here.</p>
+  <details>
+    <summary>Show the other copy</summary>
+    <p class="compose-conflict-subject"></p>
+    <pre class="compose-conflict-body"></pre>
+  </details>
+  <button type="button" class="primary" data-compose-resolve="mine">Keep mine</button>
+  <button type="button" data-compose-resolve="theirs">Take theirs</button>
+</div>

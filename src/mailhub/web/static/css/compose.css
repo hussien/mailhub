@@ -1,1 +1,21 @@
 /* compose feature styles */
+.compose { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 1rem; }
+.compose-title { font-size: 1.05rem; margin: 0; }
+.compose-form { display: flex; flex-direction: column; gap: 0.4rem; }
+.compose-row { display: flex; align-items: center; gap: 0.5rem; }
+.compose-row label { flex: 0 0 4.5rem; color: var(--muted); font-size: 0.9rem; }
+.compose-row input, .compose-row select { flex: 1; min-width: 0; padding: 0.3rem 0.4rem; font: inherit;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); }
+.compose-swatch { display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 50%; flex: none; }
+.compose-form textarea { width: 100%; box-sizing: border-box; min-height: 16rem; padding: 0.5rem;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+  font-size: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; }
+.compose-actions { display: flex; align-items: center; gap: 0.5rem; }
+.compose-actions button[disabled] { opacity: 0.6; cursor: progress; }
+.compose-status { color: var(--muted); font-size: 0.85rem; margin-left: auto; }
+.compose-show-cc { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0 0.25rem; }
+.compose-conflict { border: 1px solid var(--line); background: var(--warn-bg); padding: 0.5rem 0.75rem; border-radius: 4px; }
+.compose-conflict[hidden] { display: none; }
+.compose-conflict pre { white-space: pre-wrap; max-height: 12rem; overflow: auto; background: var(--bg); padding: 0.4rem; }
+.compose-sent-text { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+.compose-sent-subject { color: var(--muted); }

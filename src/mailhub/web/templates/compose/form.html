@@ -1,0 +1,49 @@
+{# Compose form, rendered into #reader. Behaviour (autosave, conflicts) is in compose.js. #}
+<div class="compose" id="compose" data-draft-id="{{ draft.id }}"
+     data-save-url="/ui/compose/{{ draft.id }}/save">
+  <h2 class="compose-title">{% if draft.mode == "reply" %}Reply{% elif draft.mode == "reply_all" %}Reply all{% elif draft.mode == "forward" %}Forward{% else %}New message{% endif %}</h2>
+  <form id="compose-form" class="compose-form" autocomplete="off" onsubmit="return false">
+    <input type="hidden" name="version" value="{{ draft.version }}">
+    <div class="compose-row">
+      <label for="compose-from">From</label>
+      <span class="compose-swatch" id="compose-swatch" aria-hidden="true"
+            style="background-color: {{ account.color if account else '#999999' }}"></span>
+      <select id="compose-from" name="account_id">
+        {% for a in accounts %}
+        <option value="{{ a.id }}" data-color="{{ a.color }}"{% if a.id == draft.account_id %} selected{% endif %}>{{ a.label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="compose-row">
+      <label for="compose-to">To</label>
+      <input id="compose-to" name="to" type="text" value="{{ to_text }}" spellcheck="false">
+      {% if not show_cc %}<button type="button" class="link compose-show-cc" aria-controls="compose-cc-rows">Cc/Bcc</button>{% endif %}
+    </div>
+    <div id="compose-cc-rows"{% if not show_cc %} hidden{% endif %}>
+      <div class="compose-row">
+        <label for="compose-cc">Cc</label>
+        <input id="compose-cc" name="cc" type="text" value="{{ cc_text }}" spellcheck="false">
+      </div>
+      <div class="compose-row">
+        <label for="compose-bcc">Bcc</label>
+        <input id="compose-bcc" name="bcc" type="text" value="{{ bcc_text }}" spellcheck="false">
+      </div>
+    </div>
+    <div class="compose-row">
+      <label for="compose-subject">Subject</label>
+      <input id="compose-subject" name="subject" type="text" value="{{ draft.subject }}">
+    </div>
+    {# The newline after the tag is required: HTML drops one leading newline in a textarea. #}
+    <textarea id="compose-body" name="body_text" rows="16" aria-label="Message">
+{{ draft.body_text }}</textarea>
+  </form>
+  {% include "compose/conflict.html" %}
+  <div class="compose-actions">
+    <button type="button" class="primary" id="compose-send"
+            hx-post="/ui/compose/{{ draft.id }}/send" hx-include="#compose-form"
+            hx-target="#reader" hx-swap="innerHTML" hx-disabled-elt="this">Send</button>
+    <button type="button" id="compose-discard" hx-post="/ui/compose/{{ draft.id }}/discard"
+            hx-target="#reader" hx-confirm="Discard this draft?">Discard</button>
+    <span class="compose-status" id="compose-status" aria-live="polite"></span>
+  </div>
+</div>

@@ -1,0 +1,9 @@
+<div class="compose compose-sent" id="compose-sent" data-draft-id="{{ draft.id }}"
+     data-message-id="{{ draft.sent_message_id }}">
+  <p class="compose-sent-text">
+    <span class="compose-swatch" aria-hidden="true" style="background-color: {{ account.color if account else '#999999' }}"></span>
+    Message queued for sending from <strong>{{ account.label if account else "the chosen account" }}</strong>.
+    It goes out as soon as that account is online.
+  </p>
+  <p class="compose-sent-subject">{{ draft.subject or "(no subject)" }}</p>
+</div>
