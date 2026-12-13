@@ -42,6 +42,7 @@ from mailhub.providers.microsoft.oauth import MicrosoftIdentity
 from mailhub.security.secrets import SecretStore, open_secret_store
 from mailhub.services.accounts import AccountService
 from mailhub.services.activity import ActivityLog
+from mailhub.services.calendar import CalendarService, Fetch, fetch_feed
 from mailhub.services.mail_actions import MailActions
 from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
 from mailhub.services.send_safety import SendSafetyService
@@ -98,6 +99,7 @@ class AppState:
     web_mail: WebMailService
     activity: ActivityLog
     send_safety: SendSafetyService
+    calendar: CalendarService
 
 
 def _status_for(exc: MailhubError) -> tuple[int, str]:
@@ -133,6 +135,7 @@ def create_app(
     start_sync: bool = True,
     microsoft: Identity | None = None,
     microsoft_servers: MicrosoftServers = OFFICE365,
+    calendar_fetch: Fetch | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     settings.ensure_dirs()
@@ -232,6 +235,15 @@ def create_app(
         activity=activity,
         send_safety=SendSafetyService(
             sessions, the_clock, bus=bus, activity=activity, kick=sync.kick
+        ),
+        calendar=CalendarService(
+            sessions,
+            secret_store,
+            the_clock,
+            bus,
+            tz=settings.tz,
+            fetch=calendar_fetch or fetch_feed,
+            allow_loopback_http=settings.web_allow_loopback_http,
         ),
     )
 

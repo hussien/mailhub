@@ -251,6 +251,21 @@ def collect_base(site_url: str, *, allow_loopback_http: bool = False) -> str | N
     return urlunsplit((p.scheme, p.netloc, prefix.rstrip("/") + "/mail", "", ""))
 
 
+def site_root(base: str) -> str:
+    """The site's root from its mail pages' address (``https://outlook.office.com``)."""
+    return base[: -len("/mail")] if base.endswith("/mail") else base
+
+
+def calendar_compose_prefix(base: str) -> str:
+    """Outlook's filled-in new-event form lives under this address."""
+    return site_root(base) + "/calendar/deeplink/compose?"
+
+
+def calendar_url(base: str) -> str:
+    """Outlook on the web's calendar (month view)."""
+    return site_root(base) + "/calendar/view/month"
+
+
 def folder_url(base: str, folder: str) -> str:
     return f"{base}/{quote(folder, safe='')}"
 

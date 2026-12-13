@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from datetime import UTC, tzinfo
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from platformdirs import user_data_dir
 
@@ -29,6 +31,25 @@ class Settings:
     web_allow_loopback_http: bool = field(
         default_factory=lambda: os.environ.get("MAILHUB_TEST_WEB_HTTP") == "1"
     )
+
+    # The time zone the calendar shows (the computer's own; MAILHUB_TZ overrides it).
+    time_zone: str = field(default_factory=lambda: os.environ.get("MAILHUB_TZ", ""))
+
+    @property
+    def tz(self) -> tzinfo:
+        """The calendar's time zone: ``time_zone``, else the computer's, else UTC."""
+        name = self.time_zone
+        if not name:
+            try:
+                from tzlocal import get_localzone_name
+
+                name = get_localzone_name() or "UTC"
+            except Exception:
+                name = "UTC"
+        try:
+            return ZoneInfo(name)
+        except (ZoneInfoNotFoundError, ValueError):
+            return UTC
 
     @property
     def host(self) -> str:

@@ -39,6 +39,7 @@ from mailhub.events import EventBus
 from mailhub.storage import fts
 from mailhub.storage.models import (
     Account,
+    AccountKind,
     AccountState,
     Folder,
     Message,
@@ -146,6 +147,12 @@ class WebMailService:
         if a is None or not a.is_web:
             raise NotFound(f"web account {account_id} not found")
         return a
+
+    def base(self, account_id: int) -> str | None:
+        """The web account's mail pages' address, or None (not Outlook, or no such account)."""
+        with self._sessions() as s:
+            a = s.get(Account, account_id)
+            return self._base(a) if a is not None and a.kind is AccountKind.WEB else None
 
     def _base(self, a: Account) -> str | None:
         return collect_base(

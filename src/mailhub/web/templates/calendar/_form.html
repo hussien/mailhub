@@ -1,0 +1,32 @@
+<form class="cal-form" {% if event_id %}hx-post="/ui/calendar/events/{{ event_id }}"{% else %}hx-post="/ui/calendar/events"{% endif %}
+      hx-target="#cal-dialog-body" hx-swap="innerHTML" x-data="{ allDay: {{ 'true' if v.all_day else 'false' }}, target: '{{ target }}' }">
+  <h2>{% if event_id %}Edit event{% else %}New event{% endif %}</h2>
+  {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+  <label>Title <input type="text" name="summary" value="{{ v.summary }}" required maxlength="1000" autofocus></label>
+  {% if targets %}
+  <label>Calendar
+    <select name="target" x-model="target">
+      {% for t in targets %}<option value="{{ t.value }}"{% if t.value == target %} selected{% endif %}>{{ t.label }}</option>{% endfor %}
+    </select></label>
+  <p class="muted small" x-show="!target.startsWith('cal:')" x-cloak>MailHub can only read this
+    account's calendar: its own new-event form opens filled in, and you save it there.</p>
+  {% endif %}
+  <label class="check"><input type="checkbox" name="all_day" value="1" x-model="allDay"{% if v.all_day %} checked{% endif %}> All day</label>
+  <div class="cal-when">
+    <label>Starts <input type="date" name="start_date" value="{{ v.start_date }}" required></label>
+    <label x-show="!allDay"{% if v.all_day %} x-cloak{% endif %}>at <input type="time" name="start_time" value="{{ v.start_time }}"></label>
+    <label>Ends <input type="date" name="end_date" value="{{ v.end_date }}"></label>
+    <label x-show="!allDay"{% if v.all_day %} x-cloak{% endif %}>at <input type="time" name="end_time" value="{{ v.end_time }}"></label>
+  </div>
+  <label x-show="target.startsWith('cal:') || {{ 'true' if event_id else 'false' }}">Repeats
+    <select name="repeat">
+      <option value="">Does not repeat</option>
+      {% for r in repeats %}<option value="{{ r }}"{% if r == v.repeat %} selected{% endif %}>{{ r | capitalize }}</option>{% endfor %}
+    </select></label>
+  <label>Place <input type="text" name="location" value="{{ v.location }}" maxlength="1000"></label>
+  <label>Notes <textarea name="description" rows="3">{{ v.description }}</textarea></label>
+  <div class="dialog-actions">
+    <button type="submit" class="primary" data-cal-save>{% if event_id %}Save{% else %}<span x-text="target.startsWith('cal:') ? 'Save' : 'Continue'">Save</span>{% endif %}</button>
+    <button type="button" data-cal-cancel>Cancel</button>
+  </div>
+</form>

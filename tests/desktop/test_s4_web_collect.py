@@ -17,6 +17,7 @@ from mailhub.desktop.collect_plan import STATUS_EMPTY, STATUS_FALLBACK, STATUS_S
 from mailhub.desktop.collector import HOOK_JS, CollectorTimings, WebCollector
 from mailhub.domain.web_mail import (
     CONV_PREFIX,
+    calendar_url,
     collect_base,
     folder_url,
     item_url,
@@ -180,7 +181,9 @@ def test_t_web_32_messages_collected_with_their_text(desktop: Desktop) -> None:
     base = c.base
     assert c.navigations[0] == folder_url(base, "inbox")
     assert item_url(base, "inbox", "ITEM1+x/=") in c.navigations
-    assert all(u.startswith(base + "/inbox") for u in c.navigations)
+    # Only the account's own mail and calendar pages.
+    cal = calendar_url(base)
+    assert all(u.startswith((base + "/inbox", cal)) for u in c.navigations)
     # Newest first.
     opened = [u for u in c.navigations if "/id/" in u]
     assert opened[0] == item_url(base, "inbox", "ITEM1+x/=")
@@ -220,7 +223,7 @@ def test_t_web_34_page_fallback_when_the_data_is_not_seen(desktop: Desktop) -> N
     mailhub = FakeMailhub()
     wid, c = _start(desktop, mailhub)
     _round_done(c)
-    assert desktop.fake.owa_requests == []
+    assert [r for r in desktop.fake.owa_requests if r != "GetCalendarView"] == []
     batch = mailhub.batches[0][1]
     assert batch["source"] == "page" and batch["listing"] is None
     rows = {m["remote_id"]: m for m in batch["messages"]}

@@ -22,6 +22,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -128,6 +129,28 @@ if (MODE === "json" || MODE === "moved") {{
 }}
 </script></body></html>"""
 
+CALENDAR_PAGE = """<!doctype html>
+<html><head><meta charset="utf-8"><title>Calendar - Fake Outlook</title></head>
+<body><div id="grid" aria-label="Calendar"></div>
+<script>
+const RANGE = {range};
+fetch("/owa/service.svc?action=GetCalendarView", {{method: "POST",
+  headers: {{"Content-Type": "application/json; charset=utf-8", "Action": "GetCalendarView"}},
+  body: JSON.stringify({{__type: "GetCalendarViewJsonRequest:#Exchange",
+    Body: {{RangeStart: RANGE[0], RangeEnd: RANGE[1]}}}})}})
+.then((r) => r.json()).then((data) => {{
+  for (const ev of data.Body.Items) {{
+    const div = document.createElement("div");
+    div.textContent = ev.Subject;
+    document.getElementById("grid").appendChild(div);
+  }}
+}});
+</script></body></html>"""
+
+COMPOSE_PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<title>New event - Fake Outlook</title></head>
+<body><form id="compose"><input id="subject" value="{subject}"></form></body></html>"""
+
 LOGIN_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Sign in</title></head>
 <body><form><input name="loginfmt" placeholder="Email"></form></body></html>"""
 
@@ -191,6 +214,37 @@ def owa_item(conv: FakeConversation, item: FakeItem) -> dict[str, Any]:
         "Preview": item.html[:40],
         "UniqueBody": {"BodyType": "HTML", "Value": item.html},
     }
+
+
+def owa_event(
+    item_id: str, subject: str, start: str, end: str, *, all_day: bool = False, **kw: Any
+) -> dict[str, Any]:
+    return {
+        "__type": "CalendarItem:#Exchange",
+        "ItemId": {"Id": item_id, "ChangeKey": "ck"},
+        "Subject": subject,
+        "Start": start,
+        "End": end,
+        "IsAllDayEvent": all_day,
+        "Location": {"DisplayName": kw.get("location", "")},
+        "Organizer": {"Mailbox": {"Name": "Alice Prof", "EmailAddress": "alice@concordia.ca"}},
+        "CalendarItemType": kw.get("kind", "Single"),
+        "IsCancelled": kw.get("cancelled", False),
+    }
+
+
+def sample_events(today: date) -> list[dict[str, Any]]:
+    """Two events this month (one all day) and one next month."""
+    m = today.replace(day=1)
+    n = (m + timedelta(days=32)).replace(day=1)
+    return [
+        owa_event("EV1", "Faculty council", f"{m:%Y-%m}-04T10:00:00-05:00",
+                  f"{m:%Y-%m}-04T11:30:00-05:00", location="EV 2.260"),
+        owa_event("EV2", "Spring break", f"{m:%Y-%m}-09T00:00:00-05:00",
+                  f"{m:%Y-%m}-14T00:00:00-05:00", all_day=True),
+        owa_event("EV3", "PhD defence", f"{n:%Y-%m}-08T13:00:00-05:00",
+                  f"{n:%Y-%m}-08T16:00:00-05:00"),
+    ]  # fmt: skip
 
 
 def sample_mailbox() -> list[FakeConversation]:
@@ -294,6 +348,27 @@ class _Handler(BaseHTTPRequestHandler):
         )
         self._send(200, body.encode(), "text/html; charset=utf-8", extra)
 
+    def _calendar_page(self, path: str, cookie: str, new: bool) -> None:
+        srv = self.server
+        extra = {}
+        if new:
+            extra["Set-Cookie"] = f"fake_session={cookie}; Path=/; Max-Age=86400; SameSite=Lax"
+        if srv.mail_mode == "signin":
+            port = srv.server_address[1]
+            extra["Location"] = f"http://localhost:{port}/login"
+            self._send(302, b"", "text/html", extra)
+            return
+        srv.calendar_pages.append(path)
+        rest = path[len("/calendar/view/month") :].strip("/").split("/")
+        if len(rest) >= 2 and rest[0].isdigit() and rest[1].isdigit():
+            year, month = int(rest[0]), int(rest[1])
+        else:
+            year, month = srv.today.year, srv.today.month
+        nxt = (year + month // 12, month % 12 + 1)
+        span = [f"{year:04d}-{month:02d}-01", f"{nxt[0]:04d}-{nxt[1]:02d}-01"]
+        body = CALENDAR_PAGE.format(range=json.dumps(span))
+        self._send(200, body.encode(), "text/html; charset=utf-8", extra)
+
     def do_POST(self) -> None:
         parts = urlsplit(self.path)
         action = parse_qs(parts.query).get("action", [""])[0]
@@ -320,6 +395,13 @@ class _Handler(BaseHTTPRequestHandler):
                 "IncludesLastItemInRange": offset + srv.page_size >= len(srv.conversations),
             }
             item = {"__type": "FindConversationResponseMessage:#Exchange", "RootFolder": root}
+        elif action == "GetCalendarView":
+            body = request.get("Body", {})
+            lo, hi = str(body.get("RangeStart", "")), str(body.get("RangeEnd", "~"))
+            items = [e for e in srv.events if lo <= str(e["Start"])[:10] < hi]
+            answer = {"Header": {}, "Body": {"Items": items}}
+            self._send(200, json.dumps(answer).encode(), "application/json; charset=utf-8", {})
+            return
         elif action == "GetConversationItems":
             found = srv.find(str(request.get("Body", {}).get("ItemId", "")))
             if found is None:
@@ -341,6 +423,14 @@ class _Handler(BaseHTTPRequestHandler):
         value, new = self._cookie()
         if parts.path == "/mail/inbox" or parts.path.startswith("/mail/inbox/id/"):
             self._mail_page(parts.path, value, new)
+            return
+        if parts.path.startswith("/calendar/view/month"):
+            self._calendar_page(parts.path, value, new)
+            return
+        if parts.path == "/calendar/deeplink/compose":
+            subject = query.get("subject", [""])[0]
+            body = COMPOSE_PAGE.format(subject=html.escape(subject)).encode()
+            self._send(200, body, "text/html; charset=utf-8", {})
             return
         if parts.path == "/login":
             self._send(200, LOGIN_PAGE.encode(), "text/html; charset=utf-8", {})
@@ -385,6 +475,9 @@ class FakeOutlookServer(ThreadingHTTPServer):
         self.page_size = 25
         self.items_from_page = False  # opened messages shown without GetConversationItems
         self.list_item_ids = True  # False: like Outlook's list, no ItemIds (open by conversation)
+        self.today = date.today()  # the month the calendar opens at (the collector's clock)
+        self.events: list[dict[str, Any]] = sample_events(self.today)  # GetCalendarView items
+        self.calendar_pages: list[str] = []
         # False: like Outlook, /mail/inbox/id/<conversation id> does not open the conversation.
         self.url_opens_conversations = True
 

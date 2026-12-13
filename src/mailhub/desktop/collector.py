@@ -21,6 +21,8 @@ import time
 from collections import Counter
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from datetime import time as dtime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -45,6 +47,7 @@ from mailhub.desktop.collect_plan import (
     item_records,
     list_batches,
     merge,
+    merge_events,
     page_body_batch,
     parse_capture,
     parse_need_items,
@@ -52,7 +55,14 @@ from mailhub.desktop.collect_plan import (
     site_hosts,
 )
 from mailhub.desktop.shell import WebPage, _delete_now
-from mailhub.domain.web_mail import CONV_PREFIX, MAX_BATCH, collect_base, folder_url, item_url
+from mailhub.domain.web_mail import (
+    CONV_PREFIX,
+    MAX_BATCH,
+    calendar_url,
+    collect_base,
+    folder_url,
+    item_url,
+)
 
 if TYPE_CHECKING:
     from mailhub.desktop.shell import WebAccountView
@@ -82,6 +92,8 @@ class CollectorTimings:
     load_timeout: float = 60.0
     item_timeout: float = 20.0  # Outlook can take a while to show an opened message
     row_timeout: float = 45.0  # for the message list to show a conversation's row
+    calendar_every: float = 900.0  # read the calendar at most this often (Refresh: now)
+    calendar_timeout: float = 30.0  # for the calendar page's events
     item_quiet: float = 1.0
     item_pause: float = 1.5  # between two opened messages
     poll: float = 0.25
@@ -201,7 +213,7 @@ class WebCollector(QObject):
         self.page.loadFinished.connect(self._load_finished)
 
         self._timer = QTimer(self)
-        self._timer.timeout.connect(self.refresh)
+        self._timer.timeout.connect(self._tick)
         self.set_interval(interval)
 
         self._gen: Round | None = None
@@ -214,11 +226,13 @@ class WebCollector(QObject):
         self._folder_ids: dict[str, tuple[str, ...]] = {}
         self._failed: Counter[str] = Counter()
         self._urgent: list[tuple[NeedItem, Record | None]] = []  # asked for by the reader
+        self._calendar_at: float | None = None  # when the calendar was last read (monotonic)
+        self._calendar_due = True
         self.rounds_started = 0
         self.rounds_done = 0
         self.navigations: list[str] = []  # every address this collector loaded (tests, logs)
         self.last_status: tuple[bool, str] | None = None
-        QTimer.singleShot(0, self, self.refresh)
+        QTimer.singleShot(0, self, self._start_round)
 
     # -- control -----------------------------------------------------------------------------------
 
@@ -233,8 +247,16 @@ class WebCollector(QObject):
     def set_interval(self, seconds: float) -> None:
         self._timer.start(int(max(seconds, self.t.min_interval) * 1000))
 
+    def _tick(self) -> None:
+        """The periodic round (the calendar only when it is due)."""
+        self._start_round()
+
     def refresh(self) -> None:
-        """Collect now (or once more right after the round that is running)."""
+        """Collect now, the calendar too (or once more right after the running round)."""
+        self._calendar_due = True
+        self._start_round()
+
+    def _start_round(self) -> None:
         if self._stopped:
             return
         if self._gen is not None:
@@ -308,7 +330,7 @@ class WebCollector(QObject):
         self.rounds_done += 1
         if self._again and not self._stopped:
             self._again = False
-            QTimer.singleShot(0, self, self.refresh)
+            QTimer.singleShot(0, self, self._start_round)
 
     def _sleep(self, seconds: float) -> Waiter:
         return lambda resume: QTimer.singleShot(int(seconds * 1000), self, lambda: resume(None))
@@ -368,7 +390,9 @@ class WebCollector(QObject):
         if self._stopped or self._gen is None or self._off_site():
             return
         capture = parse_capture(payload)
-        if capture is not None and capture.records and len(self._captures) < MAX_CAPTURES:
+        if capture is None or len(self._captures) >= MAX_CAPTURES:
+            return
+        if capture.records or capture.kind == "events":  # an empty month is news too
             self._captures.append((time.monotonic(), capture))
 
     def _status(self, ok: bool, detail: str) -> None:
@@ -454,7 +478,49 @@ class WebCollector(QObject):
                 return
             need = parse_need_items(answer)
         self._status(True, detail)
+        if self._calendar_due or (
+            self._calendar_at is None
+            or time.monotonic() - self._calendar_at >= self.t.calendar_every
+        ):
+            yield from self._collect_calendar()
         yield from self._collect_items(need, collected)
+
+    def _collect_calendar(self) -> Round:
+        """Read this month and the next in Outlook's calendar (its own page asks for the
+        events) and post them, each month as a whole."""
+        self._calendar_due = False
+        self._calendar_at = time.monotonic()
+        aid = self.account.id
+        today = self._clock.now().date()
+        first = today.replace(day=1)
+        nxt = (first + timedelta(days=32)).replace(day=1)
+        after = (nxt + timedelta(days=32)).replace(day=1)
+        root = calendar_url(self.base)
+        months = [(root, first, nxt), (f"{root}/{nxt.year}/{nxt.month}/1", nxt, after)]
+        for i, (url, start, end) in enumerate(months):
+            mark = len(self._captures)
+            yield self._load(url)
+            if self._off_site():
+                return
+            yield from self._wait("events", self.t.calendar_timeout, self.t.quiet, after=mark)
+            captures = [c for _, c in self._captures[mark:] if c.kind == "events"]
+            if not captures:
+                if i == 0:
+                    why = "Outlook's calendar page showed no events MailHub could read"
+                    self._poster(
+                        "POST",
+                        f"/api/v1/web-accounts/{aid}/calendar-status",
+                        {"detail": (yield from self._diagnose(why))},
+                        lambda _: None,
+                    )
+                return
+            body = {
+                "start": datetime.combine(start, dtime(), UTC).isoformat(),
+                "end": datetime.combine(end, dtime(), UTC).isoformat(),
+                "events": merge_events(captures),
+            }
+            if (yield self._post(f"/api/v1/web-accounts/{aid}/calendar", body)) is None:
+                return
 
     def _lists(self) -> list[Capture]:
         return [c for _, c in self._captures if c.kind == "list"]

@@ -2,10 +2,11 @@
 // whose mail is collected), in the page's main world at document creation. Never into the page
 // the user sees.
 //
-// It watches the answers Outlook on the web's own page gets to its own mail requests
-// (/owa/service.svc FindConversation, FindItem, GetConversationItems, GetItem, and
-// /owa/startupdata.ashx), reduces them here to message fields, and hands only those fields to
-// mailhub's isolated-world script as a "mailhub:collected" event (a JSON string). It makes no
+// It watches the answers Outlook on the web's own page gets to its own mail and calendar
+// requests (/owa/service.svc FindConversation, FindItem, GetConversationItems, GetItem,
+// GetCalendarView, and /owa/startupdata.ashx), reduces them here to message and event fields,
+// and hands only those fields to mailhub's isolated-world script as a "mailhub:collected" event
+// (a JSON string). It makes no
 // request of its own, reads no request header except the name of the operation ("Action"),
 // never touches credentials or storage, and leaves every answer to the page untouched.
 //
@@ -24,6 +25,8 @@
     FindItem: "list",
     GetConversationItems: "items",
     GetItem: "items",
+    GetCalendarView: "events",
+    FindCalendarItems: "events",
   };
   const MAX_TEXT = 30000000;
   const MAX_RECORDS = 3000;
@@ -171,6 +174,34 @@
     };
   }
 
+  // A calendar event (an appointment or meeting, or one occurrence of a series).
+  function asEvent(o) {
+    const itemId = id(o.ItemId);
+    if (!itemId) return null;
+    const cls = str(o.ItemClass) || "";
+    const isEvent = /CalendarItem/.test(str(o.__type) || "") || cls.indexOf("IPM.Appointment") === 0;
+    const start = str(o.Start);
+    const end = str(o.End);
+    if (!isEvent || !start || !end) return null;
+    const loc = o.Location;
+    const location =
+      str(loc) || (loc && typeof loc === "object" ? str(loc.DisplayName) || "" : "");
+    const org = person(o.Organizer);
+    return {
+      remote_id: itemId,
+      uid: str(o.UID) || str(o.ICalUid) || "",
+      subject: str(o.Subject) || "",
+      start,
+      end,
+      all_day: o.IsAllDayEvent === true,
+      location: location || "",
+      organizer: org ? org.email || org.name : "",
+      cancelled: o.IsCancelled === true,
+      preview: str(o.Preview) || "",
+      series: str(o.CalendarItemType) || "",
+    };
+  }
+
   // Outlook wraps its answers in shapes that vary, so the whole answer is searched.
   function walk(value, kind, out, depth) {
     if (out.length >= MAX_RECORDS || depth > MAX_DEPTH || !value || typeof value !== "object") {
@@ -178,6 +209,11 @@
     }
     if (Array.isArray(value)) {
       for (const v of value) walk(v, kind, out, depth + 1);
+      return;
+    }
+    const event = asEvent(value);
+    if (event) {
+      out.push(Object.assign({ __event: true }, event));
       return;
     }
     if (kind === "list") {
@@ -201,11 +237,26 @@
         if (data.length > MAX_TEXT) return;
         data = JSON.parse(data);
       }
+      const found = [];
+      walk(data, info.kind, found, 0);
+      // Messages and events go apart: events as an "events" capture of their own.
       const records = [];
-      walk(data, info.kind, records, 0);
-      if (!records.length) return;
-      const detail = JSON.stringify({ kind: info.kind, offset: info.offset, records });
-      document.dispatchEvent(new CustomEvent("mailhub:collected", { detail }));
+      const events = [];
+      for (const r of found) {
+        if (r.__event) {
+          delete r.__event;
+          events.push(r);
+        } else {
+          records.push(r);
+        }
+      }
+      const send = (kind, list, offset) => {
+        const detail = JSON.stringify({ kind, offset, records: list });
+        document.dispatchEvent(new CustomEvent("mailhub:collected", { detail }));
+      };
+      if (records.length && info.kind !== "events") send(info.kind, records, info.offset);
+      // A calendar answer is sent even without events: an empty month is news too.
+      if (events.length || info.kind === "events") send("events", events, 0);
     } catch (e) {
       // never disturb the page
     }

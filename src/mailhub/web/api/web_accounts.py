@@ -7,12 +7,16 @@ client, so the events reach the page through the normal path).
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Request
 from pydantic import BaseModel, Field
 
+from mailhub.domain.calendar import parse_web_events
+from mailhub.domain.errors import NotFound, ValidationError
 from mailhub.domain.web_mail import parse_batch
+from mailhub.services.calendar import CalendarService
 from mailhub.services.web_accounts import WebAccountService
 from mailhub.services.web_mail import WebMailService
 
@@ -171,3 +175,45 @@ class ItemFailedIn(BaseModel):
 @router.post("/web-accounts/{account_id}/item-failed", status_code=204)
 def item_failed(account_id: int, body: ItemFailedIn, request: Request) -> None:
     _mail(request).item_failed(account_id, body.remote_id, body.detail)
+
+
+def _outlook(request: Request, account_id: int) -> None:
+    """Only an Outlook on the web account has a calendar posted here."""
+    if _mail(request).base(account_id) is None:
+        raise NotFound(f"web account {account_id} not found")
+
+
+class CalendarIn(BaseModel):
+    """What Outlook on the web's calendar page showed between ``start`` and ``end``."""
+
+    start: datetime
+    end: datetime
+    events: list[dict[str, Any]] = Field(default_factory=list, max_length=5000)
+
+
+class CalendarOut(BaseModel):
+    events: int
+
+
+class CalendarStatusIn(BaseModel):
+    detail: str = Field(default="", max_length=2000)
+
+
+@router.post("/web-accounts/{account_id}/calendar")
+def calendar_collected(account_id: int, body: CalendarIn, request: Request) -> CalendarOut:
+    if body.start.tzinfo is None or body.end.tzinfo is None:
+        raise ValidationError("start and end need a time zone")
+    svc: CalendarService = request.app.state.mh.calendar
+    _outlook(request, account_id)
+    events, open_ids = parse_web_events(body.events, svc.tz)
+    count = svc.ingest_web(account_id, events, body.start, body.end, open_ids)
+    return CalendarOut(events=count)
+
+
+@router.post("/web-accounts/{account_id}/calendar-status", status_code=204)
+def calendar_status(account_id: int, body: CalendarStatusIn, request: Request) -> None:
+    _outlook(request, account_id)
+    svc: CalendarService = request.app.state.mh.calendar
+    svc.web_status(
+        account_id, " ".join(body.detail.split())[:500] or "Outlook's calendar did not load."
+    )

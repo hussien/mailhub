@@ -136,6 +136,23 @@ UV_PYTHON_PREFERENCE=only-managed uv sync
 uv run mailhub --window
 ```
 
+## Calendar
+
+**Calendar** in the top bar shows every account's events in one month, week, day or agenda
+view, coloured by account and filtered by the same account picker as the inbox. Times are in
+your computer's time zone (`MAILHUB_TZ=America/Toronto` overrides it).
+
+- **On this computer** is MailHub's own calendar: add (click a day, an hour or *New event*),
+  edit, delete, and repeat daily, weekly, monthly or yearly.
+- **Outlook on the web accounts**: while the desktop window is open, its hidden Outlook page
+  reads this month's and next month's events (about every 15 minutes, or *Refresh*). They are
+  read-only. *New event* for such an account opens Outlook's own new-event form, filled in;
+  you click Save there.
+- **Calendar links**: *Add a calendar from a link* takes any iCal link: for Gmail, Google
+  Calendar › Settings › your calendar › "Secret address in iCal format"; for Outlook,
+  Settings › Calendar › Shared calendars › Publish a calendar (ICS). Read-only; the link is
+  kept in your keychain. *New event* for a Gmail account opens Google Calendar's filled-in page.
+
 ## Sending safeguards and the activity log
 
 - **Undo send:** every message waits in the outbox before it leaves (10 seconds by default;

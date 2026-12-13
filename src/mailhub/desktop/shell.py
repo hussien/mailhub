@@ -80,7 +80,7 @@ from mailhub.domain.web_accounts import (
     notification_origins,
     title_unread,
 )
-from mailhub.domain.web_mail import collect_base
+from mailhub.domain.web_mail import calendar_compose_prefix, collect_base
 from mailhub.events import Event, EventBus
 from mailhub.services.accounts import AccountService
 from mailhub.services.web_accounts import WebAccountService
@@ -382,7 +382,9 @@ class WebAccountView:
         if url == self._opened:
             return
         base = collect_base(self.url, allow_loopback_http=self.shell.allow_loopback_http)
-        if base is None or not url.startswith(base + "/"):
+        if base is None or not (
+            url.startswith(base + "/") or url.startswith(calendar_compose_prefix(base))
+        ):
             return
         self._opened = url
         self.view.load(QUrl(url))

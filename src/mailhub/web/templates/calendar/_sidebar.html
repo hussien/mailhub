@@ -1,0 +1,45 @@
+<section class="cal-sidebar" aria-labelledby="cal-list-title">
+  <h2 id="cal-list-title" class="sidebar-title">Calendars</h2>
+  <ul class="cal-list">
+    {% for c in calendars %}
+    <li class="cal-item" data-calendar-id="{{ c.id }}">
+      <form hx-post="/ui/calendar/calendars/{{ c.id }}/shown" hx-trigger="change" hx-swap="none">
+        <input type="hidden" name="shown" value="{{ '0' if c.shown else '1' }}">
+        <label>
+          <input type="checkbox"{% if c.shown %} checked{% endif %} style="accent-color: {{ c.color }}">
+          <span class="cal-swatch" style="background: {{ c.color }}" aria-hidden="true"></span>
+          <span class="cal-name">{{ c.name }}</span>
+        </label>
+      </form>
+      <span class="cal-kind muted small">
+        {% if c.source == "local" %}add and edit here
+        {% elif c.source == "web" %}Outlook (read-only)
+        {% else %}iCal link (read-only){% if c.account_name %} · {{ c.account_name }}{% endif %}{% endif %}
+      </span>
+      {% if c.last_error %}<span class="cal-error small" role="status">{{ c.last_error }}</span>{% endif %}
+      {% if c.source == "ics" %}
+      <button type="button" class="link small" hx-post="/ui/calendar/calendars/{{ c.id }}/remove"
+              hx-swap="none" hx-confirm="Remove the calendar {{ c.name }} from MailHub?">Remove</button>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <details class="cal-add-feed">
+    <summary>Add a calendar from a link</summary>
+    <form hx-post="/ui/calendar/feeds" hx-target="#cal-feed-result" hx-swap="innerHTML">
+      <label>iCal link
+        <input type="url" name="url" required placeholder="https://… .ics" autocomplete="off"></label>
+      <label>Name <input type="text" name="name" maxlength="200" placeholder="Work calendar"></label>
+      <label>Account (colour and filter)
+        <select name="account_id">
+          <option value="">None</option>
+          {% for id, name in accounts %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
+        </select></label>
+      <button type="submit" class="primary">Add calendar</button>
+      <div id="cal-feed-result" aria-live="polite"></div>
+    </form>
+    <p class="muted small">Gmail: in Google Calendar open Settings, choose the calendar, and copy
+      “Secret address in iCal format”. Outlook: Settings › Calendar › Shared calendars ›
+      Publish a calendar, then copy the ICS link. MailHub keeps the link in your keychain.</p>
+  </details>
+</section>

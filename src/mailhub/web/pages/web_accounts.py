@@ -8,13 +8,14 @@ hides the card and lays the site's browser view over the slot.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
 from mailhub.domain.errors import MailhubError
 from mailhub.domain.web_accounts import WEB_PRESETS
+from mailhub.domain.web_mail import calendar_compose_prefix
 from mailhub.services.web_accounts import WebAccountService
 from mailhub.services.web_mail import WebMailService
 from mailhub.web.pages.accounts import _card, _form, _one, _trigger
@@ -29,11 +30,21 @@ def _svc(request: Request) -> WebAccountService:
 
 
 @router.get("/ui/web/{account_id}", response_class=HTMLResponse)
-def web_page(account_id: int, request: Request, open: int | None = None) -> HTMLResponse:
-    """``open``: a read-only copy's message id; the site opens at that message."""
+def web_page(
+    account_id: int,
+    request: Request,
+    open: int | None = None,
+    compose: Annotated[str | None, Query(max_length=8000)] = None,
+) -> HTMLResponse:
+    """``open``: a read-only copy's message id; the site opens at that message. ``compose``:
+    Outlook's filled-in new-event form (from the calendar), only under this account's site."""
     w = _svc(request).get(account_id)
     mail: WebMailService = request.app.state.mh.web_mail
     open_url = mail.open_url(account_id, open) if open is not None else None
+    if compose is not None:
+        base = mail.base(account_id)
+        if base is not None and compose.startswith(calendar_compose_prefix(base)):
+            open_url = compose
     ctx = {"w": w, "open_url": open_url, "health": mail.health(account_id)}
     return render(request, "web/page.html", ctx)
 

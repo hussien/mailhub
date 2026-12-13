@@ -1,0 +1,111 @@
+{# The calendar's toolbar and one view (month, week, day or agenda). Links reload the page so
+   the address stays shareable; clicking a day or an hour starts a new event there. #}
+<header class="cal-toolbar">
+  <button type="button" class="primary" data-cal-new
+          hx-get="/ui/calendar/new?start={{ date.isoformat() }}" hx-target="#cal-dialog-body">New event</button>
+  <a class="button" href="{{ today_link }}">Today</a>
+  <a class="button icon" href="{{ prev }}" aria-label="Previous" title="Previous">‹</a>
+  <a class="button icon" href="{{ next }}" aria-label="Next" title="Next">›</a>
+  <h1 class="cal-title" id="cal-title">{{ title }}</h1>
+  <nav class="cal-views" aria-label="Calendar view">
+    {% for v in ["day", "week", "month", "agenda"] %}
+    <a href="{{ links[v] }}"{% if v == view %} aria-current="page"{% endif %}>{{ v | capitalize }}</a>
+    {% endfor %}
+  </nav>
+  <button type="button" class="link" hx-post="/ui/calendar/refresh" hx-target="#cal-refresh-status"
+          hx-swap="innerHTML" title="Fetch calendar links and Outlook calendars again">Refresh</button>
+  <span id="cal-refresh-status" class="muted small" aria-live="polite"></span>
+</header>
+
+{% macro chip(p, with_time=True) -%}
+<button type="button" class="cal-event{% if p.o.all_day %} all-day{% endif %}{% if not p.o.writable %} read-only{% endif %}"
+        style="--ev: {{ p.o.color }}" data-event-id="{{ p.o.event_id }}"
+        hx-get="/ui/calendar/events/{{ p.o.event_id }}" hx-target="#cal-dialog-body"
+        title="{{ p.time_range }} {{ p.o.summary }}{% if p.o.location %} · {{ p.o.location }}{% endif %} ({{ p.o.calendar_name }})">
+  {% if with_time and not p.o.all_day and p.label %}<span class="ev-time">{{ p.label }}</span>{% endif %}
+  <span class="ev-title">{{ p.o.summary }}</span>
+</button>
+{%- endmacro %}
+
+{% if view == "month" %}
+<div class="cal-month" role="grid" aria-labelledby="cal-title">
+  <div class="cal-weekdays" role="row">
+    {% for name in ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] %}<div role="columnheader">{{ name }}</div>{% endfor %}
+  </div>
+  {% for week in weeks %}
+  <div class="cal-week" role="row">
+    {% for d in week %}
+    <div class="cal-cell{% if not d.in_month %} other{% endif %}{% if d.today %} today{% endif %}" role="gridcell"
+         data-day="{{ d.day.isoformat() }}">
+      <div class="cal-cell-head">
+        <a class="cal-daynum" href="{{ link('day', d.day) }}" aria-label="{{ d.day.isoformat() }}">{{ d.day.day }}</a>
+        <button type="button" class="cal-add" aria-label="New event on {{ d.day.isoformat() }}" title="New event"
+                hx-get="/ui/calendar/new?start={{ d.day.isoformat() }}" hx-target="#cal-dialog-body">+</button>
+      </div>
+      {% for p in d.items[:month_max] %}{{ chip(p) }}{% endfor %}
+      {% if d.items | length > month_max %}
+      <a class="cal-more" href="{{ link('day', d.day) }}">+{{ d.items | length - month_max }} more</a>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</div>
+
+{% elif view in ("week", "day") %}
+<div class="cal-grid" style="--hour: {{ hour_px }}px; --days: {{ days | length }}">
+  <div class="cal-grid-head">
+    <div class="cal-gutter">{{ tz_name }}</div>
+    {% for d in days %}
+    <div class="cal-colhead{% if d.today %} today{% endif %}">
+      <a href="{{ link('day', d.day) }}">{{ d.day.strftime("%a") }} <b>{{ d.day.day }}</b></a>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="cal-allday-row">
+    <div class="cal-gutter">All day</div>
+    {% for d in days %}
+    <div class="cal-allday" data-day="{{ d.day.isoformat() }}">{% for p in d.all_day %}{{ chip(p) }}{% endfor %}</div>
+    {% endfor %}
+  </div>
+  <div class="cal-scroll" data-cal-scroll>
+    <div class="cal-times">
+      <div class="cal-gutter">
+        {% for h in hours %}<div class="cal-hour-label">{{ "%02d:00" | format(h) }}</div>{% endfor %}
+      </div>
+      {% for d in days %}
+      <div class="cal-day{% if d.today %} today{% endif %}" data-day="{{ d.day.isoformat() }}">
+        {% for h in hours %}
+        <button type="button" class="cal-slot" aria-label="New event {{ d.day.isoformat() }} {{ '%02d:00' | format(h) }}"
+                hx-get="/ui/calendar/new?start={{ d.day.isoformat() }}T{{ '%02d:00' | format(h) }}"
+                hx-target="#cal-dialog-body"></button>
+        {% endfor %}
+        {% for p in d.timed %}
+        <div class="cal-placed" style="top: {{ p.top }}px; height: {{ p.height }}px; left: calc({{ p.col }} * 100% / {{ p.cols }}); width: calc(100% / {{ p.cols }} - 2px)">
+          {{ chip(p) }}
+        </div>
+        {% endfor %}
+        {% if d.day == now_day %}<div class="cal-now" style="top: {{ now_top }}px" aria-hidden="true"></div>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+{% else %}
+<div class="cal-agenda">
+  {% for d in agenda %}
+  <section class="cal-agenda-day{% if d.today %} today{% endif %}" aria-label="{{ d.day.isoformat() }}">
+    <h2><a href="{{ link('day', d.day) }}">{{ d.day.strftime("%A") }}, {{ d.day.strftime("%B") }} {{ d.day.day }}</a></h2>
+    <ul>
+      {% for p in d.items %}
+      <li><span class="ev-when">{{ p.time_range }}</span>{{ chip(p, with_time=False) }}
+        <span class="ev-cal muted small">{{ p.o.calendar_name }}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% else %}
+  <p class="empty">No events in the next 30 days.</p>
+  {% endfor %}
+</div>
+{% endif %}

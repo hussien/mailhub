@@ -336,3 +336,65 @@ class SendAudit(Base):
     not_before: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     # [{"at": iso time, "status": ..., "note": ...}], oldest first
     history: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+
+
+class CalendarSource(enum.StrEnum):
+    LOCAL = "local"  # MailHub's own calendar on this computer: add, edit, delete
+    ICS = "ics"  # an iCal link (Google's secret address, a published calendar): read only
+    WEB = "web"  # an Outlook on the web account's calendar, read in the desktop window
+
+
+class Calendar(Base):
+    """One calendar in the unified view. ``account_id`` ties it to an account (its colour and
+    the account filter); MailHub's own calendar has none and is always in scope."""
+
+    __tablename__ = "calendar"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("account.id", ondelete="CASCADE"), nullable=True
+    )
+    source: Mapped[CalendarSource] = mapped_column(Enum(CalendarSource, native_enum=False))
+    name: Mapped[str] = mapped_column(String(200))
+    color: Mapped[str | None] = mapped_column(String(9), nullable=True)  # None: the account's
+    # The iCal link is a credential (Google's secret address): kept in the SecretStore.
+    secret_ref: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    shown: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_sync_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+    @property
+    def writable(self) -> bool:
+        return self.source is CalendarSource.LOCAL
+
+
+class CalendarEvent(Base):
+    """An event: a single one, a recurring series' master (``rrule`` set, expanded when
+    shown) or one changed occurrence of a series (``recurrence_id`` set)."""
+
+    __tablename__ = "calendar_event"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    calendar_id: Mapped[int] = mapped_column(ForeignKey("calendar.id", ondelete="CASCADE"))
+    uid: Mapped[str] = mapped_column(String(500))
+    recurrence_id: Mapped[str] = mapped_column(String(40), default="")  # "" for the master
+    summary: Mapped[str] = mapped_column(String(1000), default="")
+    location: Mapped[str] = mapped_column(String(1000), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    start: Mapped[datetime] = mapped_column(UTCDateTime())
+    end: Mapped[datetime] = mapped_column(UTCDateTime())
+    all_day: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The whole VEVENT (with its own and its series' time zones) for recurring series.
+    ical: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rrule: Mapped[str | None] = mapped_column(Text, nullable=True)
+    repeat_until: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
+    organizer: Mapped[str] = mapped_column(String(320), default="")
+    web_open_id: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+    __table_args__ = (
+        UniqueConstraint("calendar_id", "uid", "recurrence_id", name="uq_event_uid"),
+        Index("ix_event_range", "calendar_id", "start", "end"),
+    )

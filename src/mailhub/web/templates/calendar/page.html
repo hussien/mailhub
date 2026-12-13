@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Calendar · MailHub{% endblock %}
+{% block sidebar %}
+<div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>
+<div id="calendar-sidebar" hx-get="/ui/calendar/sidebar" hx-swap="innerHTML"
+     hx-trigger="load, scope-changed from:body, calendar-changed from:body, sse:calendar.changed"></div>
+{% endblock %}
+{% block main %}
+<section id="calendar" class="calendar" aria-label="Calendar" hx-disinherit="*"
+         hx-get="/ui/calendar/view?view={{ view }}&date={{ date.isoformat() }}"
+         hx-trigger="scope-changed from:body, calendar-changed from:body, sse:calendar.changed"
+         hx-swap="innerHTML">
+  {% include "calendar/_view.html" %}
+</section>
+{% endblock %}
+{% block dialogs %}
+<dialog id="cal-dialog" class="cal-dialog" aria-label="Event">
+  <div id="cal-dialog-body"></div>
+</dialog>
+{% endblock %}

@@ -16,6 +16,9 @@ dependencies = [
     "platformdirs>=4",
     "nh3>=0.3.8",
     "msal>=1.40.0",
+    "icalendar>=7.3.3",
+    "recurring-ical-events>=3.10.3",
+    "tzlocal>=5.4.5",
 ]
 
 [project.scripts]

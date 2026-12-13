@@ -74,9 +74,10 @@ class Record:
 
 @dataclass(frozen=True)
 class Capture:
-    kind: str  # "list" (folder listing) or "items" (an opened message or conversation)
+    kind: str  # "list" (folder listing), "items" (an opened message) or "events" (calendar)
     offset: int | None  # the listing's paging offset; None when unknown
     records: tuple[Record, ...]
+    events: tuple[dict[str, Any], ...] = ()  # "events": calendar events, as posted
 
 
 @dataclass(frozen=True)
@@ -120,7 +121,7 @@ def parse_capture(payload: Any) -> Capture | None:
         data = json.loads(payload)
     except ValueError:
         return None
-    if not isinstance(data, dict) or data.get("kind") not in ("list", "items"):
+    if not isinstance(data, dict) or data.get("kind") not in ("list", "items", "events"):
         return None
     offset = data.get("offset")
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
@@ -128,8 +129,50 @@ def parse_capture(payload: Any) -> Capture | None:
     raw = data.get("records")
     if not isinstance(raw, list):
         return None
+    if data["kind"] == "events":
+        events = tuple(e for e in (clean_event(x) for x in raw[:MAX_RECORDS]) if e is not None)
+        return Capture("events", None, (), events)
     records = tuple(r for r in (clean_record(x) for x in raw[:MAX_RECORDS]) if r is not None)
     return Capture(str(data["kind"]), offset, records)
+
+
+EVENT_TEXT = {
+    "remote_id": 500,
+    "uid": 500,
+    "subject": 1000,
+    "start": 40,
+    "end": 40,
+    "location": 1000,
+    "organizer": 320,
+    "preview": 2000,
+    "series": 40,
+}
+
+
+def clean_event(raw: Any) -> dict[str, Any] | None:
+    """One calendar event from the page: only the known fields, as text of bounded size."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key, limit in EVENT_TEXT.items():
+        value = raw.get(key)
+        if value is not None and not isinstance(value, str):
+            return None
+        out[key] = (value or "")[:limit]
+    if not out["remote_id"] or not out["start"] or not out["end"]:
+        return None
+    out["all_day"] = raw.get("all_day") is True
+    out["cancelled"] = raw.get("cancelled") is True
+    return out
+
+
+def merge_events(captures: list[Capture]) -> list[dict[str, Any]]:
+    """The events of the captures, one per remote id (the last wins)."""
+    out: dict[str, dict[str, Any]] = {}
+    for c in captures:
+        for e in c.events:
+            out[e["remote_id"]] = e
+    return list(out.values())
 
 
 def merge(captures: list[Capture], kind: str) -> list[Record]:

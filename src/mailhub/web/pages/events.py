@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 router = APIRouter()
 FORWARDED = {
     "mail.changed",
+    "calendar.changed",
     "sync.status",
     "send.failed",
     "send.sent",
