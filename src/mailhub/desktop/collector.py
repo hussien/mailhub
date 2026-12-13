@@ -45,10 +45,12 @@ from mailhub.desktop.collect_plan import (
     batch,
     clean_record,
     item_records,
+    label_shapes,
     list_batches,
     merge,
     merge_events,
     page_body_batch,
+    parse_calendar_labels,
     parse_capture,
     parse_need_items,
     row_records,
@@ -386,6 +388,19 @@ class WebCollector(QObject):
         ops = ", ".join(seen[:limit]) or "none"
         return f"{detail} (page: {where}; Outlook data seen: {ops})"
 
+    def _calendar_diagnosis(self, labels: list[Any]) -> Generator[Waiter, Any, str]:
+        """Why the calendar was not read: the page's requests, what their answers held (counts
+        and field names only) and how its event labels are written (masked)."""
+        why = "Outlook's calendar page showed no events MailHub could read"
+        detail = yield from self._diagnose(why, limit=50)
+        raw = yield self._js("window.__mailhubCollectorShapes && __mailhubCollectorShapes()")
+        shapes = [str(x) for x in _json_list(raw)]
+        detail += f"; answers: {'; '.join(shapes[:20]) or 'none with times'}"
+        detail += f"; event labels on the page: {len(labels)}"
+        if labels:
+            detail += f" ({label_shapes(labels)})"
+        return detail
+
     def _captured(self, payload: str) -> None:
         if self._stopped or self._gen is None or self._off_site():
             return
@@ -504,18 +519,26 @@ class WebCollector(QObject):
                 return
             yield from self._wait("events", self.t.calendar_timeout, self.t.quiet, after=mark)
             captures = [c for _, c in self._captures[mark:] if c.kind == "events"]
-            if not captures:
-                if i == 0:
-                    why = "Outlook's calendar page showed no events MailHub could read"
-                    self._poster(
-                        "POST",
-                        f"/api/v1/web-accounts/{aid}/calendar-status",
-                        {"detail": (yield from self._diagnose(why, limit=50))},
-                        lambda _: None,
-                    )
-                return
-            events = merge_events(captures)
-            complete = any(c.offset == 0 for c in captures)
+            if captures:
+                events = merge_events(captures)
+                complete = any(c.offset == 0 for c in captures)
+            else:
+                # The page's data held no events MailHub can read: read the calendar as the
+                # page shows it (the events' labels), adding to what is known.
+                raw = yield self._js(
+                    "window.__mailhubCollectorCalendarLabels && __mailhubCollectorCalendarLabels()"
+                )
+                labels = _json_list(raw)
+                events, complete = parse_calendar_labels(labels), False
+                if not events:
+                    if i == 0:
+                        self._poster(
+                            "POST",
+                            f"/api/v1/web-accounts/{aid}/calendar-status",
+                            {"detail": (yield from self._calendar_diagnosis(labels))},
+                            lambda _: None,
+                        )
+                    return
             if not complete and not events:
                 continue
             body = {
@@ -677,3 +700,13 @@ def _json(raw: Any) -> dict[str, Any]:
     except ValueError:
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def _json_list(raw: Any) -> list[Any]:
+    if not isinstance(raw, str) or not raw:
+        return []
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return []
+    return value if isinstance(value, list) else []

@@ -76,6 +76,11 @@
     }
   }
 
+  function operationName(body) {
+    const m = /"operationName"\s*:\s*"([\w.-]{1,60})"/.exec(body || "");
+    return m ? m[1] : "";
+  }
+
   // Microsoft hosts the Outlook calendar page may also load its events from.
   const CALENDAR_API_HOSTS = ["substrate.office.com", "outlook.office365.com", "graph.microsoft.com"];
   const onCalendarPage = () => window.location.pathname.toLowerCase().indexOf("/calendar") >= 0;
@@ -96,11 +101,15 @@
       const parts = u.pathname.split("/").filter(Boolean).slice(0, 3).join("/");
       note((sameSite ? "" : host) + "/" + parts);
       const action = u.searchParams.get("action") || actionHeader || actionFromBody(body) || "";
-      if (sameSite && ACTIONS[action] === "events") return { kind: "events", offset: 0 };
+      // The name of the operation too (a service.svc action, a GraphQL operationName).
+      const op = action || u.searchParams.get("operationName") || operationName(body);
+      if (op) note(parts.split("/").pop() + ":" + op);
+      const label = (sameSite ? "" : host) + "/" + parts + (op ? ":" + op : "");
+      if (sameSite && ACTIONS[action] === "events") return { kind: "events", offset: 0, label };
       if (sameSite || CALENDAR_API_HOSTS.indexOf(host) >= 0) {
         // Any other answer of the calendar page: searched for events, which are added (an
         // answer like this is not known to hold a whole month).
-        return { kind: "events", offset: 1 };
+        return { kind: "events", offset: 1, label };
       }
       return null;
     }
@@ -206,50 +215,76 @@
   }
 
   // A time as text: "2026-03-04T10:00:00-05:00", or {DateTime, TimeZone} ("UTC" gets a Z;
-  // other zones are left without one and read in the computer's time zone).
+  // other zones are left without one and read in the computer's time zone). Anything that is not
+  // an ISO date and time is no time.
+  const ISO_TIME = /^\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?)?$/;
   function when(v) {
     let text = str(v);
     let zone = "";
     if (!text && v && typeof v === "object") {
-      text = str(pick(v, "DateTime"));
-      zone = str(pick(v, "TimeZone")) || "";
+      text = str(pick(v, "DateTime", "Date", "Value", "UtcDateTime"));
+      zone = str(pick(v, "TimeZone", "TimeZoneId")) || "";
     }
     if (!text) return null;
-    text = text.replace(/(\.\d{3})\d+/, "$1"); // at most milliseconds
-    if (zone.toUpperCase() === "UTC" && !/(Z|[+-]\d\d:?\d\d)$/.test(text)) text += "Z";
+    text = text.trim().replace(/(\.\d{3})\d+/, "$1"); // at most milliseconds
+    if (!ISO_TIME.test(text)) return null;
+    if (/^(UTC|GMT|Etc\/UTC)$/i.test(zone) && !/(Z|[+-]\d\d:?\d\d)$/.test(text) && text.length > 10) {
+      text += "Z";
+    }
     return text;
   }
 
-  // A calendar event (an appointment or meeting, or one occurrence of a series).
-  function asEvent(o) {
-    const rawId = pick(o, "ItemId", "Id");
-    const itemId = typeof rawId === "string" ? rawId : id(rawId);
+  const START_KEYS = ["Start", "StartTime", "StartDateTime", "StartDate", "StartTimeUtc", "StartUtc"];
+  const END_KEYS = ["End", "EndTime", "EndDateTime", "EndDate", "EndTimeUtc", "EndUtc"];
+  const ID_KEYS = ["ItemId", "Id", "EventId", "ImmutableId", "CalendarItemId", "InstanceKey"];
+  const SUBJECT_KEYS = ["Subject", "Title"];
+
+  // A calendar event (an appointment or meeting, or one occurrence of a series): Outlook's
+  // service.svc, REST and GraphQL answers name its fields differently.
+  function asEvent(o, kind) {
+    const start = when(pick(o, ...START_KEYS));
+    const end = when(pick(o, ...END_KEYS));
+    if (!start || !end) return null;
+    let itemId = null;
+    for (const k of ID_KEYS) {
+      const raw = pick(o, k);
+      itemId = typeof raw === "string" && raw ? raw : id(raw);
+      if (itemId) break;
+    }
     if (!itemId) return null;
     const cls = str(pick(o, "ItemClass")) || "";
+    if (cls && cls.indexOf("IPM.Appointment") !== 0) return null; // a message, task...
     const type = (str(o.__type) || "") + " " + (str(o["@odata.type"]) || "") + " " + (str(o.__typename) || "");
-    const allDay = pick(o, "IsAllDayEvent", "IsAllDay");
+    if (/Reminder|Task|Message|Mail|Conversation|Person|Contact|Group/i.test(type)) return null;
+    const allDay = pick(o, "IsAllDayEvent", "IsAllDay", "AllDay");
+    const subject = pick(o, ...SUBJECT_KEYS);
+    // In mail answers only what says it is a calendar item; in the calendar page's answers
+    // also anything with a subject, a start and an end.
     const isEvent =
-      /CalendarItem|event/i.test(type) || cls.indexOf("IPM.Appointment") === 0 || typeof allDay === "boolean";
-    const start = when(pick(o, "Start"));
-    const end = when(pick(o, "End"));
-    if (!isEvent || !start || !end) return null;
-    const loc = pick(o, "Location");
+      /CalendarItem|Event|Appointment|Occurrence/i.test(type) ||
+      cls.indexOf("IPM.Appointment") === 0 ||
+      (kind === "events" && (typeof allDay === "boolean" || typeof subject === "string"));
+    if (!isEvent) return null;
+    const loc = pick(o, "Location", "Locations");
+    const first = Array.isArray(loc) ? loc[0] : loc;
     const location =
-      str(loc) || (loc && typeof loc === "object" ? str(pick(loc, "DisplayName")) || "" : "");
+      str(first) || (first && typeof first === "object" ? str(pick(first, "DisplayName", "Name")) || "" : "");
     const orgRaw = pick(o, "Organizer");
     let organizer = "";
-    if (orgRaw && typeof orgRaw === "object") {
+    if (typeof orgRaw === "string") organizer = orgRaw;
+    else if (orgRaw && typeof orgRaw === "object") {
       const ea = pick(orgRaw, "EmailAddress");
       if (ea && typeof ea === "object") organizer = str(pick(ea, "Address")) || str(pick(ea, "Name")) || "";
       else {
         const p = person(orgRaw);
-        organizer = p ? p.email || p.name : "";
+        organizer = p ? p.email || p.name : str(pick(orgRaw, "Address", "Name")) || "";
       }
     }
+    const series = pick(o, "CalendarItemType", "Type");
     return {
       remote_id: itemId,
-      uid: str(pick(o, "UID", "ICalUid", "ICalUId")) || "",
-      subject: str(pick(o, "Subject")) || "",
+      uid: str(pick(o, "UID", "ICalUid", "ICalUId", "Uid")) || "",
+      subject: str(subject) || "",
       start,
       end,
       all_day: allDay === true,
@@ -257,8 +292,33 @@
       organizer,
       cancelled: pick(o, "IsCancelled") === true,
       preview: str(pick(o, "Preview", "BodyPreview")) || "",
-      series: str(pick(o, "CalendarItemType", "Type")) || "",
+      series: str(series) || "",
     };
+  }
+
+  // For the status when no event is found: how many objects in an answer of the calendar page
+  // have a start and an end, and the names of the fields of the first one (never their values).
+  function shapeOf(value, acc, depth) {
+    if (!value || typeof value !== "object" || depth > MAX_DEPTH || acc.n >= 1000) return;
+    if (Array.isArray(value)) {
+      for (const v of value) shapeOf(v, acc, depth + 1);
+      return;
+    }
+    const keys = Object.keys(value);
+    const lower = keys.map((k) => k.toLowerCase());
+    if (lower.some((k) => k.indexOf("start") >= 0) && lower.some((k) => k.indexOf("end") >= 0)) {
+      acc.n += 1;
+      if (!acc.keys) acc.keys = keys.slice(0, 14).map((k) => k.slice(0, 24)).join("|");
+    }
+    for (const k of keys) shapeOf(value[k], acc, depth + 1);
+  }
+
+  function shape(label) {
+    try {
+      document.dispatchEvent(new CustomEvent("mailhub:shape", { detail: String(label).slice(0, 400) }));
+    } catch (e) {
+      // ignore
+    }
   }
 
   // Outlook wraps its answers in shapes that vary, so the whole answer is searched.
@@ -270,7 +330,7 @@
       for (const v of value) walk(v, kind, out, depth + 1);
       return;
     }
-    const event = asEvent(value);
+    const event = asEvent(value, kind);
     if (event) {
       out.push(Object.assign({ __event: true }, event));
       return;
@@ -290,16 +350,50 @@
     for (const key of Object.keys(value)) walk(value[key], kind, out, depth + 1);
   }
 
-  function handle(info, data, contentType) {
+  // An answer's text as JSON whatever its content type: one document, a protective prefix
+  // (")]}'" or "for(;;);"), JSON lines, or the JSON parts of a multipart answer (GraphQL
+  // @defer and streaming). null when it holds no JSON.
+  function parseText(text) {
+    if (typeof text !== "string" || text.length > MAX_TEXT) return null;
+    let t = text.replace(/^\uFEFF/, "").replace(/^\s*(\)\]\}'[,]?|for\s*\(;;\);|while\s*\(1\);)/, "").trim();
+    if (!t) return null;
+    if (t[0] === "{" || t[0] === "[") {
+      try {
+        return JSON.parse(t);
+      } catch (e) {
+        // JSON lines or parts, below
+      }
+    }
+    const parts = [];
+    for (const line of t.split(/\r?\n/)) {
+      const l = line.trim();
+      if (l[0] !== "{" && l[0] !== "[") continue;
+      try {
+        parts.push(JSON.parse(l));
+      } catch (e) {
+        // not a whole document on one line
+      }
+    }
+    return parts.length ? parts : null;
+  }
+
+  function handle(info, data, contentType, label) {
     try {
-      // Answers searched only in case they hold events: JSON ones only.
-      if (info.offset === 1 && info.kind === "events" && !/json/i.test(contentType || "")) return;
       if (typeof data === "string") {
-        if (data.length > MAX_TEXT) return;
-        data = JSON.parse(data);
+        data = parseText(data);
+        if (data === null) {
+          if (info.offset === 1 && label) shape(label + " not JSON (" + String(contentType).slice(0, 40) + ")");
+          return;
+        }
       }
       const found = [];
       walk(data, info.kind, found, 0);
+      if (info.kind === "events" && label) {
+        const acc = { n: 0, keys: "" };
+        shapeOf(data, acc, 0);
+        const events = found.filter((r) => r.__event).length;
+        if (acc.n || events) shape(label + " events=" + events + " timed=" + acc.n + (acc.keys ? " fields=" + acc.keys : ""));
+      }
       // Messages and events go apart: events as an "events" capture of their own.
       const records = [];
       const events = [];
@@ -361,7 +455,7 @@
               try {
                 if (resp && resp.ok) {
                   const type = resp.headers.get("content-type") || "";
-                  resp.clone().text().then((t) => handle(info, t, type), () => {});
+                  resp.clone().text().then((t) => handle(info, t, type, info.label), () => {});
                 }
               } catch (e) {
                 // ignore
@@ -411,8 +505,9 @@
               if (xhr.status < 200 || xhr.status >= 300) return;
               const type = xhr.responseType;
               const ct = xhr.getResponseHeader("content-type") || "";
-              if (type === "" || type === "text") handle(info, xhr.responseText, ct);
-              else if (type === "json") handle(info, xhr.response, "application/json");
+              if (type === "" || type === "text") handle(info, xhr.responseText, ct, info.label);
+              else if (type === "json") handle(info, xhr.response, "application/json", info.label);
+              else if (info.label) shape(info.label + " answer type " + String(type).slice(0, 20));
             } catch (e) {
               // ignore
             }
@@ -423,6 +518,29 @@
       }
       return origSend.apply(this, arguments);
     };
+  }
+
+  // For the status: whether the page loads data in workers, which this script cannot watch
+  // (the name of the worker's script only).
+  for (const name of ["Worker", "SharedWorker"]) {
+    try {
+      const Orig = window[name];
+      if (typeof Orig !== "function") continue;
+      window[name] = new Proxy(Orig, {
+        construct(target, args, newTarget) {
+          try {
+            const url = new URL(String(args[0]), window.location.href);
+            const file = url.protocol === "blob:" ? "blob" : url.pathname.split("/").pop();
+            note(name + ":" + String(file).slice(0, 40));
+          } catch (e) {
+            // ignore
+          }
+          return Reflect.construct(target, args, newTarget);
+        },
+      });
+    } catch (e) {
+      // ignore
+    }
   }
 
   // No desktop notifications from the hidden page (the page the user sees shows them).

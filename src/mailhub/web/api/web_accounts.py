@@ -199,7 +199,7 @@ class CalendarOut(BaseModel):
 
 
 class CalendarStatusIn(BaseModel):
-    detail: str = Field(default="", max_length=4000)
+    detail: str = Field(default="", max_length=6000)
 
 
 @router.post("/web-accounts/{account_id}/calendar")
@@ -220,5 +220,5 @@ def calendar_status(account_id: int, body: CalendarStatusIn, request: Request) -
     _outlook(request, account_id)
     svc: CalendarService = request.app.state.mh.calendar
     svc.web_status(
-        account_id, " ".join(body.detail.split())[:1500] or "Outlook's calendar did not load."
+        account_id, " ".join(body.detail.split())[:4000] or "Outlook's calendar did not load."
     )

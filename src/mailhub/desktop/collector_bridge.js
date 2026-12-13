@@ -19,6 +19,12 @@
   });
   // The names of the Outlook operations the page called (for the status when nothing is found).
   window.__mailhubCollectorSeen = () => JSON.stringify(Array.from(seen));
+  // What the calendar page's answers held (counts and field names, never values).
+  const shapes = new Set();
+  document.addEventListener("mailhub:shape", (event) => {
+    if (typeof event.detail === "string" && shapes.size < 30) shapes.add(event.detail);
+  });
+  window.__mailhubCollectorShapes = () => JSON.stringify(Array.from(shapes));
 
   const MAX_DETAIL = 50000000;
   const queue = [];
@@ -90,6 +96,26 @@
     row.dispatchEvent(new MouseEvent("mouseup", at));
     row.dispatchEvent(new MouseEvent("click", at));
     return "opened";
+  };
+
+  // The calendar as the page shows it, for when its data could not be read: the labels
+  // screen readers get for the events (a title, a time and a date), at most 400.
+  const TIMEISH = /\d{1,2}:\d\d|all[ -]day|toute la journ|ganzt|todo el d/i;
+  const YEARISH = /\b(19|20)\d\d\b/;
+  window.__mailhubCollectorCalendarLabels = () => {
+    if (!active()) return "";
+    const labels = [];
+    const seenLabels = new Set();
+    for (const el of document.querySelectorAll("[aria-label], [title]")) {
+      if (labels.length >= 400) break;
+      if (el.closest('[role="dialog"], [role="menu"], header, nav')) continue;
+      const label = (el.getAttribute("aria-label") || el.getAttribute("title") || "").trim();
+      if (label.length < 8 || label.length > 2000 || seenLabels.has(label)) continue;
+      if (!TIMEISH.test(label) || !YEARISH.test(label)) continue;
+      seenLabels.add(label);
+      labels.push(label);
+    }
+    return JSON.stringify(labels);
   };
 
   // Scroll the message list down, so the page loads older conversations.

@@ -5,7 +5,7 @@ filled-in form in the account's page (T-CAL-20..21)."""
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
 import pytest
@@ -109,7 +109,7 @@ def test_t_cal_21_new_event_opens_outlook_form(desktop: Desktop) -> None:
 def test_t_cal_22_newer_outlook_calendar_answers(desktop: Desktop) -> None:
     """The calendar page loads its events from a REST answer (lower-case fields, times in UTC)
     instead of GetCalendarView: they are found and added, and never removed on its say-so."""
-    desktop.fake.calendar_rest = True
+    desktop.fake.calendar_mode = "rest"
     wid = desktop.add_web("McGill")
     desktop.open_window(collector_timings=CAL_FAST)
     c = wait_until(lambda: desktop.win.collectors.get(wid), 20, "the collector")
@@ -146,3 +146,42 @@ def test_t_cal_23_calendar_status_names_the_requests(desktop: Desktop) -> None:
     text = wait_until(error, 60, "the calendar's status")
     assert "showed no events" in text and "/calendar/view/month" in text
     assert "/owa/service.svc" in text  # the request the page made
+    assert "answers:" in text and "event labels on the page: 0" in text
+
+
+def test_t_cal_24_new_outlook_graphql_calendar(desktop: Desktop) -> None:
+    """New Outlook's calendar loads its events through GraphQL, answered as text, with field
+    names of its own and no type names: they are found and added."""
+    desktop.fake.calendar_mode = "graphql"
+    wid = desktop.add_web("McGill")
+    desktop.open_window(collector_timings=CAL_FAST)
+    events = wait_until(
+        lambda: (e := _web_events(desktop, wid)) and len(e) == 3 and e,
+        60,
+        "the Outlook events from the GraphQL answers",
+    )
+    council = events["Faculty council"]
+    assert council.web_open_id == "GEV1" and council.location == "EV 2.260"
+    assert council.start.hour == 15 and council.start.minute == 0  # 10:00 -05:00
+    assert council.end - council.start == timedelta(minutes=90)
+    assert events["Spring break"].all_day
+
+
+def test_t_cal_25_calendar_read_off_the_screen(desktop: Desktop) -> None:
+    """The page's data shows no readable events: the events are read from the labels the
+    calendar gives screen readers, and the day cells without a time are left out."""
+    desktop.fake.calendar_mode = "screen"
+    wid = desktop.add_web("McGill")
+    desktop.open_window(collector_timings=CAL_FAST)
+    events = wait_until(
+        lambda: (e := _web_events(desktop, wid)) and len(e) == 3 and e,
+        60,
+        "the Outlook events from the page's labels",
+    )
+    council = events["Faculty council"]
+    assert council.start == datetime(2026, 1, 1, 15, tzinfo=UTC).replace(
+        year=council.start.year, month=council.start.month, day=council.start.day
+    )
+    assert council.end - council.start == timedelta(minutes=90)
+    spring = events["Spring break"]
+    assert spring.all_day and (spring.end - spring.start).days == 5

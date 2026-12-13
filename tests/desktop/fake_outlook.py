@@ -133,29 +133,58 @@ CALENDAR_PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>Calendar - Fake Outlook</title></head>
 <body><div id="grid" aria-label="Calendar"></div>
 <script>
-const RANGE = {range}, REST = {rest};
-if (REST) {{
+const RANGE = {range}, MODE = {mode};
+const grid = document.getElementById("grid");
+function show(subject) {{
+  const div = document.createElement("div");
+  div.textContent = subject;
+  grid.appendChild(div);
+}}
+if (MODE === "rest") {{
   // Like the newer Outlook calendar: a REST answer with lower-case fields and times in UTC.
   fetch("/ows/beta/calendarview?start=" + RANGE[0] + "&end=" + RANGE[1],
         {{headers: {{"Accept": "application/json"}}}})
-  .then((r) => r.json()).then((data) => {{
-    for (const ev of data.value) {{
+  .then((r) => r.json()).then((data) => {{ for (const ev of data.value) show(ev.subject); }});
+}} else if (MODE === "graphql") {{
+  // Like new Outlook: a GraphQL answer (sent as text/plain) with its own field names.
+  fetch("/outlookgatewayb2/graphql", {{method: "POST",
+    headers: {{"Content-Type": "application/json"}},
+    body: JSON.stringify({{operationName: "CalendarViewQuery",
+                          variables: {{start: RANGE[0], end: RANGE[1]}}}})}})
+  .then((r) => r.text()).then((t) => {{
+    for (const edge of JSON.parse(t).data.calendarView.edges) show(edge.node.subject);
+  }});
+}} else if (MODE === "screen") {{
+  // Events the page's data does not show in a readable way: only the screen tells them, in the
+  // labels screen readers get.
+  fetch("/outlookgatewayb2/graphql", {{method: "POST", body: JSON.stringify({{
+    operationName: "StartupQuery", screen: true, variables: {{start: RANGE[0], end: RANGE[1]}}}})}})
+  .then((r) => r.text()).then((t) => {{
+    const day = document.createElement("div");
+    day.setAttribute("aria-label", "Monday, " + RANGE[0] + ", no events");
+    grid.appendChild(day);
+    for (const ev of JSON.parse(t).screen) {{
+      const s = new Date(ev.start), e = new Date(ev.end);
+      const time = (d) => d.toLocaleTimeString("en-US", {{hour: "numeric", minute: "2-digit"}});
+      const date = (d) => d.toLocaleDateString("en-US", {{weekday: "long", year: "numeric",
+                                                         month: "long", day: "numeric"}});
+      const label = ev.allDay
+        ? ev.subject + ", all day event, " + date(new Date(ev.start.slice(0, 10) + "T12:00:00"))
+          + " to " + date(new Date(ev.endDay + "T12:00:00")) + ", Busy"
+        : ev.subject + ", " + time(s) + " to " + time(e) + ", " + date(s) + ", "
+          + ev.location + ", Busy";
       const div = document.createElement("div");
+      div.setAttribute("role", "button");
+      div.setAttribute("aria-label", label);
       div.textContent = ev.subject;
-      document.getElementById("grid").appendChild(div);
+      grid.appendChild(div);
     }}
   }});
 }} else fetch("/owa/service.svc?action=GetCalendarView", {{method: "POST",
   headers: {{"Content-Type": "application/json; charset=utf-8", "Action": "GetCalendarView"}},
   body: JSON.stringify({{__type: "GetCalendarViewJsonRequest:#Exchange",
     Body: {{RangeStart: RANGE[0], RangeEnd: RANGE[1]}}}})}})
-.then((r) => r.json()).then((data) => {{
-  for (const ev of data.Body.Items) {{
-    const div = document.createElement("div");
-    div.textContent = ev.Subject;
-    document.getElementById("grid").appendChild(div);
-  }}
-}});
+.then((r) => r.json()).then((data) => {{ for (const ev of data.Body.Items) show(ev.Subject); }});
 </script></body></html>"""
 
 COMPOSE_PAGE = """<!doctype html><html><head><meta charset="utf-8">
@@ -263,6 +292,37 @@ def rest_event(e: dict[str, Any]) -> dict[str, Any]:
         "organizer": {"emailAddress": {"name": org["Name"], "address": org["EmailAddress"]}},
         "isCancelled": e["IsCancelled"],
         "type": "singleInstance",
+    }
+
+
+def graphql_event(e: dict[str, Any]) -> dict[str, Any]:
+    """The same event as new Outlook's GraphQL answers might show it: no type name, other field
+    names, times in UTC."""
+
+    def utc(text: str) -> dict[str, str]:
+        t = datetime.fromisoformat(text).astimezone(UTC)
+        return {"dateTime": t.strftime("%Y-%m-%dT%H:%M:%S.0000000"), "timeZone": "UTC"}
+
+    return {
+        "immutableId": "G" + e["ItemId"]["Id"],
+        "subject": e["Subject"],
+        "startTime": utc(e["Start"]),
+        "endTime": utc(e["End"]),
+        "isAllDayEvent": e["IsAllDayEvent"],
+        "locations": [{"displayName": e["Location"]["DisplayName"]}],
+        "reminderMinutesBeforeStart": 15,
+    }
+
+
+def screen_event(e: dict[str, Any]) -> dict[str, Any]:
+    end_day = (date.fromisoformat(e["End"][:10]) - timedelta(days=1)).isoformat()
+    return {
+        "subject": e["Subject"],
+        "start": e["Start"],
+        "end": e["End"],
+        "allDay": e["IsAllDayEvent"],
+        "endDay": end_day,
+        "location": e["Location"]["DisplayName"],
     }
 
 
@@ -399,7 +459,7 @@ class _Handler(BaseHTTPRequestHandler):
             year, month = srv.today.year, srv.today.month
         nxt = (year + month // 12, month % 12 + 1)
         span = [f"{year:04d}-{month:02d}-01", f"{nxt[0]:04d}-{nxt[1]:02d}-01"]
-        body = CALENDAR_PAGE.format(range=json.dumps(span), rest=json.dumps(srv.calendar_rest))
+        body = CALENDAR_PAGE.format(range=json.dumps(span), mode=json.dumps(srv.calendar_mode))
         self._send(200, body.encode(), "text/html; charset=utf-8", extra)
 
     def do_POST(self) -> None:
@@ -412,6 +472,17 @@ class _Handler(BaseHTTPRequestHandler):
             request = {}
         srv = self.server
         srv.owa_requests.append(action)
+        if parts.path == "/outlookgatewayb2/graphql":
+            span = request.get("variables", {})
+            lo, hi = str(span.get("start", "")), str(span.get("end", "~"))
+            events = [e for e in srv.events if lo <= str(e["Start"])[:10] < hi]
+            if request.get("screen"):
+                answer = {"screen": [screen_event(e) for e in events]}
+            else:
+                edges = [{"node": graphql_event(e)} for e in events]
+                answer = {"data": {"calendarView": {"edges": edges}}}
+            self._send(200, json.dumps(answer).encode(), "text/plain; charset=utf-8", {})
+            return
         if parts.path != "/owa/service.svc" or srv.mail_mode not in ("json", "moved"):
             self._send(404, b"not found", "text/plain", {})
             return
@@ -517,7 +588,9 @@ class FakeOutlookServer(ThreadingHTTPServer):
         self.today = date.today()  # the month the calendar opens at (the collector's clock)
         self.events: list[dict[str, Any]] = sample_events(self.today)  # GetCalendarView items
         self.calendar_pages: list[str] = []
-        self.calendar_rest = False  # True: the calendar page loads a REST answer instead
+        # How the calendar page loads its events: "svc" (GetCalendarView), "rest", "graphql"
+        # or "screen" (only its labels tell them).
+        self.calendar_mode = "svc"
         # False: like Outlook, /mail/inbox/id/<conversation id> does not open the conversation.
         self.url_opens_conversations = True
 

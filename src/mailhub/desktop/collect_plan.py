@@ -8,9 +8,12 @@ still needs. Nothing here talks to the network or to Qt.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
 from typing import Any, TypeGuard
 from urllib.parse import urlsplit
 
@@ -150,6 +153,9 @@ EVENT_TEXT = {
 }
 
 
+_ISO_TIME = re.compile(r"^\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?)?$")
+
+
 def clean_event(raw: Any) -> dict[str, Any] | None:
     """One calendar event from the page: only the known fields, as text of bounded size."""
     if not isinstance(raw, dict):
@@ -160,7 +166,7 @@ def clean_event(raw: Any) -> dict[str, Any] | None:
         if value is not None and not isinstance(value, str):
             return None
         out[key] = (value or "")[:limit]
-    if not out["remote_id"] or not out["start"] or not out["end"]:
+    if not out["remote_id"] or not _ISO_TIME.match(out["start"]) or not _ISO_TIME.match(out["end"]):
         return None
     out["all_day"] = raw.get("all_day") is True
     out["cancelled"] = raw.get("cancelled") is True
@@ -317,3 +323,153 @@ def site_hosts(base: str, extra: tuple[str, ...] = ()) -> tuple[frozenset[str], 
         f"https://{h}" if h in OUTLOOK_HOSTS else f"{p.scheme}://{h}{port}" for h in hosts if h
     )
     return frozenset(h for h in hosts if h), origins
+
+
+# -- the calendar as the page shows it -----------------------------------------------------------
+
+_MONTHS = {
+    m: i + 1
+    for i, names in enumerate(
+        [
+            ("january", "jan", "janvier", "janv"),
+            ("february", "feb", "février", "fevrier", "févr"),
+            ("march", "mar", "mars"),
+            ("april", "apr", "avril", "avr"),
+            ("may", "mai"),
+            ("june", "jun", "juin"),
+            ("july", "jul", "juillet", "juil"),
+            ("august", "aug", "août", "aout"),
+            ("september", "sep", "sept", "septembre"),
+            ("october", "oct", "octobre"),
+            ("november", "nov", "novembre"),
+            ("december", "dec", "décembre", "decembre", "déc"),
+        ]
+    )
+    for m in names
+}
+_MONTH_RE = "|".join(sorted((re.escape(m) for m in _MONTHS), key=len, reverse=True))
+# "December 15, 2026" (US) or "15 December 2026" / "15 décembre 2026", or 2026-12-15
+_DATE = re.compile(
+    rf"\b(?:(?P<m1>{_MONTH_RE})\.?\s+(?P<d1>\d{{1,2}}),?\s+(?P<y1>\d{{4}})"
+    rf"|(?P<d2>\d{{1,2}})\s+(?P<m2>{_MONTH_RE})\.?,?\s+(?P<y2>\d{{4}})"
+    r"|(?P<y3>\d{4})-(?P<m3>\d\d)-(?P<d3>\d\d))\b",
+    re.IGNORECASE,
+)
+# What is left of a date when the label is cut at its commas ("December 18", "2026").
+_DATE_PART = re.compile(
+    rf"^(?:(?:{_MONTH_RE})\.?\s+\d{{1,2}}|\d{{1,2}}\s+(?:{_MONTH_RE})\.?|\d{{4}})$", re.IGNORECASE
+)
+_TIME = re.compile(r"\b(\d{1,2})[:h](\d\d)\s*([ap])?\.?\s*(?:m\b\.?)?", re.IGNORECASE)
+_ALL_DAY = re.compile(r"all[ -]day|toute la journée|ganztägig|todo el día", re.IGNORECASE)
+_WEEKDAY = re.compile(
+    r"^(mon|tue|wed|thu|fri|sat|sun|lun|mar|mer|jeu|ven|sam|dim)\w*$", re.IGNORECASE
+)
+_NOT_TITLE = re.compile(
+    r"^(event|events|meeting|appointment|busy|free|tentative|out of office|working elsewhere"
+    r"|event shown as .*|canceled|cancelled|recurring|series|private)$",
+    re.IGNORECASE,
+)
+
+
+def _label_dates(label: str) -> list[date]:
+    out: list[date] = []
+    for m in _DATE.finditer(label):
+        g = m.groupdict()
+        try:
+            if g["y1"]:
+                d = date(int(g["y1"]), _MONTHS[g["m1"].lower()], int(g["d1"]))
+            elif g["y2"]:
+                d = date(int(g["y2"]), _MONTHS[g["m2"].lower()], int(g["d2"]))
+            else:
+                d = date(int(g["y3"]), int(g["m3"]), int(g["d3"]))
+        except (KeyError, ValueError):
+            continue
+        out.append(d)
+    return out
+
+
+def _label_times(label: str) -> list[dtime]:
+    out: list[dtime] = []
+    for m in _TIME.finditer(_DATE.sub(" ", label)):
+        hour, minute, half = int(m.group(1)), int(m.group(2)), (m.group(3) or "").lower()
+        if half == "p" and hour < 12:
+            hour += 12
+        elif half == "a" and hour == 12:
+            hour = 0
+        if hour < 24 and minute < 60:
+            out.append(dtime(hour, minute))
+    return out
+
+
+def _label_title(label: str) -> str:
+    for part in label.split(","):
+        text = part.strip()
+        if (
+            not text
+            or _NOT_TITLE.match(text)
+            or _WEEKDAY.match(text)
+            or _DATE.search(text)
+            or _DATE_PART.match(text)
+            or _TIME.search(text)
+            or _ALL_DAY.search(text)
+        ):
+            continue
+        return text
+    return ""
+
+
+def parse_calendar_labels(labels: Any) -> list[dict[str, Any]]:
+    """Events read off the labels the Outlook calendar page gives screen readers (a title, a
+    time and a date, as in "Lunch, 12:00 PM to 1:00 PM, Wednesday, December 17, 2026"). Times
+    are the computer's local time. Labels that are not events are left out."""
+    if not isinstance(labels, list):
+        return []
+    out: dict[str, dict[str, Any]] = {}
+    for label in labels[:400]:
+        if not isinstance(label, str) or len(label) > 2000:
+            continue
+        dates = _label_dates(label)
+        if not dates:
+            continue
+        first, last = dates[0], dates[-1] if len(dates) > 1 else dates[0]
+        all_day = bool(_ALL_DAY.search(label))
+        times = _label_times(label)
+        if all_day:
+            start, end = first.isoformat(), (max(last, first) + timedelta(days=1)).isoformat()
+        elif len(times) >= 2:
+            begin = datetime.combine(first, times[0])
+            finish = datetime.combine(last, times[1])
+            if finish < begin:
+                finish += timedelta(days=1)
+            start, end = begin.isoformat(), finish.isoformat()
+        else:
+            continue
+        title = _label_title(label)
+        rid = "dom:" + hashlib.sha256(f"{title}|{start}|{end}".encode()).hexdigest()[:24]
+        out[rid] = {
+            "remote_id": rid,
+            "uid": "",
+            "subject": title[:1000],
+            "start": start,
+            "end": end,
+            "all_day": all_day,
+            "location": "",
+            "organizer": "",
+            "cancelled": bool(re.search(r"\bcancel", label, re.IGNORECASE)),
+            "preview": "",
+            "series": "",
+        }
+    return list(out.values())
+
+
+def label_shapes(labels: Any, limit: int = 2) -> str:
+    """How the page's event labels are written, with every word and number masked, so the
+    status can say why they were not read without showing what they say."""
+    if not isinstance(labels, list):
+        return ""
+    masked = []
+    for label in labels[:limit]:
+        if isinstance(label, str):
+            text = re.sub(r"[^\W\d_]+", "w", label)
+            masked.append(re.sub(r"\d", "9", text)[:160])
+    return " | ".join(masked)
