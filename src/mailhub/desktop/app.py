@@ -5,15 +5,28 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from mailhub.config import Settings
 from mailhub.desktop.libcheck import explain_import_error, reexec_without_foreign_libs
+
+if TYPE_CHECKING:
+    from PySide6.QtGui import QIcon
 
 MISSING_QT = (
     "The desktop window needs PySide6 (Qt WebEngine). Install it with:\n"
     "    uv sync --extra desktop\n"
     "then run `uv run mailhub --window` again. Browser mode (`uv run mailhub`) works without it."
 )
+
+
+def app_icon() -> QIcon:
+    """mailhub's icon (the same picture as the web favicon) for its windows and the taskbar."""
+    from PySide6.QtGui import QIcon
+
+    from mailhub.web.templating import STATIC_DIR
+
+    return QIcon(str(STATIC_DIR / "img" / "icon.svg"))
 
 
 def run_window(settings: Settings, *, open_path: str = "/") -> int:
@@ -40,6 +53,7 @@ def run_window(settings: Settings, *, open_path: str = "/") -> int:
     server.start()
     qapp = QApplication.instance() or QApplication(sys.argv[:1])
     qapp.setApplicationName("mailhub")
+    QApplication.setWindowIcon(app_icon())
     shell = DesktopShell(
         base_url=f"http://{settings.host}:{settings.port}",
         session_token=state.session_token,

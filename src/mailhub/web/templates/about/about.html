@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}About · mailhub{% endblock %}
+{% block sidebar %}<div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>{% endblock %}
+{% block main %}
+<section class="about-page" aria-labelledby="about-title">
+  <img class="about-logo" src="/static/img/logo.svg" alt="MailHub">
+  <h1 id="about-title" class="visually-hidden">About MailHub</h1>
+  <p class="about-version">Version {{ version }} <span class="muted">· Python {{ python }}</span></p>
+  <p class="about-lead">One inbox for all your mail accounts, on your own computer.</p>
+  <p>MailHub brings Gmail, Outlook, university and other IMAP accounts together in one place:
+    a unified inbox you can filter by account, search across accounts, tags and colours, a rich
+    editor with safe sending (undo send, confirmation, a sent audit), and read-only copies of
+    Outlook on the web mail. Everything runs locally: your mail and passwords stay on this computer.</p>
+  <h2>Contact</h2>
+  <p>Questions, ideas or problems: <a id="about-contact" href="mailto:{{ contact }}">{{ contact }}</a></p>
+</section>
+{% endblock %}

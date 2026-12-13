@@ -285,3 +285,12 @@ def test_t_web_20_cookies_survive_a_restart(
     second = run(str(first["id"]))
     assert first["cookie"] and second["cookie"] == first["cookie"]
     assert fake.requests.count("/mail/") >= 2
+
+
+def test_t_ui_31_window_icon_loads(qapp: Any) -> None:
+    from mailhub.desktop.app import app_icon
+
+    icon = app_icon()
+    assert not icon.isNull()
+    for size in (16, 32, 256):
+        assert not icon.pixmap(size, size).isNull()

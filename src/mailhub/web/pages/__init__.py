@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from mailhub.web.pages import (
+    about,
     accounts,
     compose,
     events,
@@ -30,3 +31,4 @@ router.include_router(tags.router)
 router.include_router(settings.router)
 router.include_router(safety.router)
 router.include_router(web_accounts.router)
+router.include_router(about.router)

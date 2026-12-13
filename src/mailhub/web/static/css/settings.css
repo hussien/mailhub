@@ -51,3 +51,12 @@ button.link { border: none; background: none; color: var(--accent); text-decorat
 .audit-status.st-failed, .audit-status.st-refused { color: var(--danger); }
 .audit-history { margin: 4px 0 0; padding-left: 16px; font-size: .9em; color: var(--muted); }
 .account-sending { margin-top: 6px; }
+
+/* About page */
+.about-page { max-width: 44rem; padding: 2rem 1.5rem; line-height: 1.55; }
+/* The logo is drawn for a light background: keep it on a white card in dark themes too. */
+.about-logo { width: min(100%, 24rem); height: auto; display: block; margin-bottom: 1rem;
+  box-sizing: border-box; padding: 0.75rem 1rem; background: #fff; border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); }
+.about-version { margin: 0 0 1rem; font-weight: 600; }
+.about-lead { font-size: 1.15em; }
