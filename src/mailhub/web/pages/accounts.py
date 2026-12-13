@@ -271,6 +271,7 @@ def accounts_page(request: Request) -> HTMLResponse:
         "presets": PRESETS,
         "form": {},
         "security": SECURITY,
+        "suggested_color": _svc(request).suggested_color(),
     }
     return render(request, "accounts/page.html", ctx)
 
@@ -347,20 +348,25 @@ async def remove(account_id: int, request: Request) -> Response:
 async def add_account(request: Request) -> Response:
     """Add an IMAP/SMTP account. The connection is tested first; its error is shown inline."""
     form = {k: v[0] for k, v in (await _form(request)).items() if v}
-    ctx: dict[str, Any] = {"presets": PRESETS, "form": form, "security": SECURITY}
+    ctx: dict[str, Any] = {
+        "presets": PRESETS,
+        "form": form,
+        "security": SECURITY,
+        "suggested_color": _svc(request).suggested_color(),
+    }
     try:
         cfg = _config_from_form(form)
         password = form.get("password", "")
         if not password:
             raise ValidationError("Enter the password (for Gmail, an app password).")
-        color = form.get("color") or "#3b82f6"
+        color = form.get("color") or None
         await _svc(request).add_imap_account(
             cfg, password, display_name=form.get("display_name", "").strip(), color=color
         )
     except MailhubError as exc:
         ctx["error"] = str(exc)
         return render(request, "accounts/add_form.html", ctx)
-    ctx.update(form={}, added=cfg.email)
+    ctx.update(form={}, added=cfg.email, suggested_color=_svc(request).suggested_color())
     return _trigger(render(request, "accounts/add_form.html", ctx), "account-added")
 
 

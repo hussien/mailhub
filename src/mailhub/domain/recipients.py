@@ -73,26 +73,31 @@ def reply_recipients(
     cc: str | Iterable[str] = (),
     reply_to: str | Iterable[str] | None = None,
     own_addresses: Iterable[str] = (),
+    account_address: str | None = None,
 ) -> ReplyRecipients:
     """Recipients for a reply (``mode="reply"``) or reply-all (``mode="reply_all"``).
 
     Reply goes to Reply-To if present, else From. Reply-all adds the original To (into To)
     and Cc (into Cc). The user's own addresses, across every configured account, are removed
-    everywhere. If the original came from the user (a message in Sent), the reply goes to the
-    original To instead.
+    everywhere, except the person being answered: mail one of the user's accounts sent to
+    another is answered to that account. If the original came from the account it is stored
+    in (``account_address``; a message in Sent), the reply goes to the original To instead.
     """
     if mode not in ("reply", "reply_all"):
         raise ValueError(f"unknown reply mode {mode!r}")
     mine = {a.strip().lower() for a in own_addresses if a.strip()}
+    sent_from = {account_address.strip().lower()} if account_address else mine
     primary = parse_addresses(reply_to) or parse_addresses(from_addr)
     orig_to = parse_addresses(to)
     orig_cc = parse_addresses(cc)
-    if primary and all(a.key in mine for a in primary):
+    exclude = mine - {a.key for a in primary}
+    if primary and all(a.key in sent_from for a in primary):
         primary = orig_to  # replying to my own message: answer its recipients
         orig_to = []
+        exclude = mine
     if mode == "reply":
-        return ReplyRecipients([str(a) for a in dedupe(primary, exclude=mine)], [])
-    to_list = dedupe([*primary, *orig_to], exclude=mine)
+        return ReplyRecipients([str(a) for a in dedupe(primary, exclude=exclude)], [])
+    to_list = dedupe([*primary, *orig_to], exclude=exclude)
     cc_list = dedupe(orig_cc, exclude=mine | {a.key for a in to_list})
     return ReplyRecipients([str(a) for a in to_list], [str(a) for a in cc_list])
 

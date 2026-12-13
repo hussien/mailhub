@@ -205,3 +205,33 @@ def test_t_acc_03_signature_sanitized() -> None:
 
 def test_quote_text() -> None:
     assert quote_text("a\r\n\r\nb\n") == "> a\n>\n> b"
+
+
+def test_t_mail_03_mail_from_my_other_account_is_answered_to_that_account() -> None:
+    # Home (me@a.test) wrote to Work (me.too@b.test); replying from Work answers Home.
+    r = reply_recipients(
+        mode="reply",
+        from_addr="Me <me@a.test>",
+        to="me.too@b.test",
+        own_addresses=MINE,
+        account_address="me.too@b.test",
+    )
+    assert r.to == ["Me <me@a.test>"]
+    r = reply_recipients(
+        mode="reply_all",
+        from_addr="me@a.test",
+        to="me.too@b.test, dan@ext.test",
+        cc="me.too@b.test",
+        own_addresses=MINE,
+        account_address="me.too@b.test",
+    )
+    assert (r.to, r.cc) == (["me@a.test", "dan@ext.test"], [])
+    # The same mail read in Home's Sent folder answers its recipients instead.
+    r = reply_recipients(
+        mode="reply_all",
+        from_addr="me@a.test",
+        to="me.too@b.test, dan@ext.test",
+        own_addresses=MINE,
+        account_address="me@a.test",
+    )
+    assert (r.to, r.cc) == (["dan@ext.test"], [])

@@ -19,7 +19,7 @@
     <label>User name <input name="username" value="{{ form.get('username', '') }}" placeholder="usually the email address"></label>
     <label>Password <input name="password" type="password" required autocomplete="new-password"></label>
     <label>Display name <input name="display_name" value="{{ form.get('display_name', '') }}"></label>
-    <label>Color <input name="color" type="color" value="{{ form.get('color', '#3b82f6') }}"></label>
+    <label>Color <input name="color" type="color" value="{{ form.get('color') or suggested_color or '#3b82f6' }}"></label>
     <fieldset>
       <legend>Incoming (IMAP)</legend>
       <label>Server <input name="imap_host" required value="{{ form.get('imap_host', '') }}"></label>

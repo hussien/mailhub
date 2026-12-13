@@ -142,6 +142,7 @@ def _list_context(
         ],
         "notice": None,
         "errors": [],
+        "first_run": not page.items and not AccountRepo(db).ids(),
         **extra,
     }
 

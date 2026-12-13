@@ -130,7 +130,7 @@ class ImapAccountIn(BaseModel):
     username: str = Field(min_length=1)
     password: str = Field(min_length=1)
     display_name: str = ""
-    color: str = Field(default="#3b82f6", pattern=r"^#[0-9a-fA-F]{6}$")
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     imap_host: str
     imap_port: int = 993
     imap_security: Literal["ssl", "starttls", "none"] = "ssl"

@@ -136,3 +136,22 @@ async def test_mail_actions_report_queued_accounts_once_per_account(
     kicked.clear()
     hub.actions.bulk(ids, "mark_read")  # nothing changes, nothing queued
     assert kicked == []
+
+
+async def test_t_acc_03_new_accounts_get_distinct_default_colors(
+    hub: Hub, greenmail: GreenMail
+) -> None:
+    from mailhub.services.accounts import ACCOUNT_PALETTE
+
+    assert hub.accounts.suggested_color() == ACCOUNT_PALETTE[0]
+    ids = [await add(hub, greenmail.new_mailbox()) for _ in range(3)]
+    colors = [hub.account(i).color for i in ids]  # type: ignore[union-attr]
+    assert colors == list(ACCOUNT_PALETTE[:3])
+    assert hub.accounts.suggested_color() == ACCOUNT_PALETTE[3]
+    # A colour the user picks is kept, and is then skipped for the next suggestion.
+    box = greenmail.new_mailbox()
+    picked = await hub.accounts.add_imap_account(
+        box.config(), box.password, color=ACCOUNT_PALETTE[3], start_sync=False
+    )
+    assert hub.account(picked).color == ACCOUNT_PALETTE[3]  # type: ignore[union-attr]
+    assert hub.accounts.suggested_color() == ACCOUNT_PALETTE[4]

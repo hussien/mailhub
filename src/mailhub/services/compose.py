@@ -299,7 +299,10 @@ class ComposeService:
             body = signature_block(account.signature_html)
             if original is not None:
                 own = [a.email for a in AccountRepo(s).list(AccountScope.all())]
-                subject, to, cc, quoted = self._prefill(fields.mode, original, own)
+                stored_in = s.get(Account, original.account_id)
+                subject, to, cc, quoted = self._prefill(
+                    fields.mode, original, own, stored_in.email if stored_in else None
+                )
                 body = f"{body}\n\n{quoted}" if body else f"\n\n{quoted}"
             d = DraftRow(
                 account_id=account.id,
@@ -320,7 +323,9 @@ class ComposeService:
             return _view(d)
 
     @staticmethod
-    def _prefill(mode: str, o: _Original, own: list[str]) -> tuple[str, list[str], list[str], str]:
+    def _prefill(
+        mode: str, o: _Original, own: list[str], account_address: str | None = None
+    ) -> tuple[str, list[str], list[str], str]:
         when = o.date.strftime("%a, %d %b %Y %H:%M UTC")
         text = o.body_text if o.body_text is not None else o.preview
         sender = o.from_addr or "unknown sender"
@@ -351,6 +356,7 @@ class ComposeService:
             cc=o.cc_addrs,
             reply_to=o.reply_to or None,
             own_addresses=own,
+            account_address=account_address,
         )
         quoted = f"On {when}, {sender} wrote:\n{quote_text(text)}"
         return reply_subject(o.subject), rcpts.to, rcpts.cc, quoted

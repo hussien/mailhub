@@ -7,7 +7,7 @@
 {% block main %}
 <section id="message-list" aria-label="Messages" aria-busy="true" data-folder-key="{{ state.key }}"
          hx-get="{{ list_url }}" hx-trigger="load, scope-changed from:body, sse:mail.changed"
-         hx-swap="outerHTML">
+         hx-swap="outerHTML" hx-disinherit="*">
   <p class="empty">Loading messages…</p>
 </section>
 <section id="reader" aria-label="Reading pane"></section>

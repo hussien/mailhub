@@ -1,8 +1,9 @@
 <section id="message-list" aria-label="Messages" data-folder-key="{{ state.key }}"
          hx-get="{{ self_url }}" hx-trigger="scope-changed from:body, sse:mail.changed"
-         hx-swap="outerHTML">
+         hx-swap="outerHTML" hx-disinherit="*">
+{# hx-disinherit: rows open the reader into #reader with their own swap, not the list's. #}
 <form id="bulk-form" class="inbox-form" hx-post="/ui/inbox/bulk" hx-target="#message-list"
-      hx-swap="outerHTML">
+      hx-swap="outerHTML" hx-disinherit="*">
   {% for k, v in state.params().items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
   <header class="list-header">
     <div class="list-title">
@@ -27,7 +28,11 @@
   </header>
   <div class="rows" role="grid" aria-label="{{ title }} messages" aria-rowcount="-1">
     {% include "inbox/_rows.html" %}
-    {% if not page.items %}<div role="row" class="empty-row"><p role="gridcell" class="empty">No messages.</p></div>{% endif %}
+    {% if first_run %}<div role="row" class="empty-row welcome"><div role="gridcell" class="empty">
+      <p><strong>Welcome to mailhub.</strong> Add your first mail account to get started.</p>
+      <p><a class="button primary" href="/ui/accounts#add-account">Add an account</a></p>
+    </div></div>
+    {% elif not page.items %}<div role="row" class="empty-row"><p role="gridcell" class="empty">No messages.</p></div>{% endif %}
   </div>
 </form>
 </section>

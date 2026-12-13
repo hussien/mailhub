@@ -35,6 +35,17 @@ ConnectionTester = Callable[[ImapSmtpConfig, str], Awaitable[None]]
 
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 MAX_NAME = 200
+# Distinct, colour-blind-friendly hues that keep white text readable (Okabe-Ito based).
+ACCOUNT_PALETTE = (
+    "#3b82f6",
+    "#d55e00",
+    "#009e73",
+    "#cc79a7",
+    "#e69f00",
+    "#0072b2",
+    "#7c3aed",
+    "#56717f",
+)
 MAX_SIGNATURE = 64_000  # characters, after sanitizing
 
 # Signature allow-list: simple formatting and links. Everything else is dropped; the text of
@@ -169,13 +180,27 @@ class AccountService:
     def password_for(self, account: Account) -> str | None:
         return self._secrets.get(account.secret_ref)
 
+    def suggested_color(self) -> str:
+        """The colour a new account gets unless the user picks one: the first palette colour
+        no existing account uses, so accounts are told apart in the unified list."""
+        with self._sessions() as s:
+            return self._next_color(s)
+
+    @staticmethod
+    def _next_color(s: Session) -> str:
+        used = {c.lower() for c in s.scalars(select(Account.color)).all()}
+        free = [c for c in ACCOUNT_PALETTE if c not in used]
+        if free:
+            return free[0]
+        return ACCOUNT_PALETTE[len(used) % len(ACCOUNT_PALETTE)]
+
     async def add_imap_account(
         self,
         config: ImapSmtpConfig,
         password: str,
         *,
         display_name: str = "",
-        color: str = "#3b82f6",
+        color: str | None = None,
         start_sync: bool = True,
     ) -> int:
         """Test the connection first; on any failure nothing is stored (T-ACC-02)."""
@@ -188,7 +213,7 @@ class AccountService:
                     kind=AccountKind.IMAP,
                     email=config.email,
                     display_name=display_name or config.email,
-                    color=color,
+                    color=color or self._next_color(s),
                     config=config.to_json(),
                     secret_ref=ref,
                     state=AccountState.SYNCING,
