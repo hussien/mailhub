@@ -125,7 +125,7 @@ def test_t_acc_01_ms_sign_in_with_microsoft_in_the_browser(
         )
         # Picking the Outlook preset in the password form points to Microsoft sign-in.
         page.locator("select[name=preset]").select_option("outlook")
-        assert page.locator("[data-outlook-hint]").is_visible()
+        page.locator("[data-outlook-hint]").wait_for(state="visible")  # Alpine shows it async
 
         section.locator("input[name=client_id]").fill(CID)
         section.get_by_role("button", name="Save").click()

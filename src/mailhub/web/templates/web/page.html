@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% set site = "Outlook on the web" if w.is_outlook else "This web account" %}
+{% block title %}{{ w.name }} · mailhub{% endblock %}
+{% block sidebar %}
+<div id="account-picker" hx-get="/ui/accounts/picker?web_open={{ w.id }}" hx-trigger="load"></div>
+<div id="folders" hx-get="/ui/inbox/folders"
+     hx-trigger="load, scope-changed from:body, sse:mail.changed" hx-swap="innerHTML"></div>
+{% endblock %}
+{% block main %}
+{# The desktop window lays the site's own browser view exactly over this slot (it spans the
+   message list and reading pane columns). In a normal browser the card below is shown. #}
+<section id="web-account" class="web-slot" data-web-account="{{ w.id }}" data-web-url="{{ w.url }}"
+         aria-label="{{ site }}: {{ w.name }}">
+  <span hidden hx-post="/ui/web/{{ w.id }}/seen" hx-trigger="load" hx-swap="none"></span>
+  <div class="web-fallback" data-web-fallback>
+    <header class="web-head">
+      <span class="account-dot" style="background: {{ w.color }}"></span>
+      <h1>{{ w.name }}</h1>
+      <span class="account-email">{{ w.email }}</span>
+      <span class="web-marker">web</span>
+    </header>
+    <p>{{ site }} for <strong>{{ w.name }}</strong> opens inside mailhub's desktop window:
+      the site does not allow other pages to show it in a frame.</p>
+    <p>Start mailhub with <code>uv run mailhub --window</code>, or open it in a new tab.</p>
+    <p><a class="button primary" data-web-open href="{{ w.url }}" target="_blank"
+          rel="noopener noreferrer">Open {{ site }} in a new tab</a></p>
+    <p class="muted small">Web accounts are not part of the unified inbox, search or the account
+      selection: their mail stays on the site. mailhub never sees the site's password; the site
+      signs in inside its own browser profile.</p>
+  </div>
+  <p class="web-desktop-loading muted" aria-hidden="true">Opening {{ site }}…</p>
+</section>
+{% endblock %}

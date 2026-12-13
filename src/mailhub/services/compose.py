@@ -326,7 +326,7 @@ class ComposeService:
             if account_id is None:
                 account_id = original.account_id if original else self.default_account_id()
             account = s.get(Account, account_id)
-            if account is None:
+            if account is None or account.is_web:
                 raise NotFound("sending account not found")
             to: list[str] = []
             cc: list[str] = []
@@ -601,7 +601,7 @@ class ComposeService:
                 body_html, body_text, body_changed = None, changes.body_text, True
             if changes.account_id is not None and changes.account_id != d.account_id:
                 new_acct = s.get(Account, changes.account_id)
-                if new_acct is None:
+                if new_acct is None or new_acct.is_web:
                     raise NotFound("sending account not found")
                 values["account_id"] = new_acct.id
                 old_acct = s.get(Account, d.account_id)

@@ -1,0 +1,620 @@
+"""The desktop window: mailhub in a Qt WebEngine view, and web accounts laid over it.
+
+Outlook on the web refuses to be shown in a frame (X-Frame-Options / CSP frame-ancestors), so
+each web account gets its own native browser view (``QWebEngineView``) with its own persistent
+browser profile, placed exactly over the slot that ``/ui/web/{id}`` reserves in the mailhub page.
+
+How the pieces talk:
+- mailhub page -> window: a script injected into an isolated world of the mailhub page only
+  (``bridge.js``) reports the slot's position through ``QWebChannel``. The page's own scripts
+  cannot reach that world, and no channel is ever given to a web account's pages.
+- web account -> mailhub: the window receives the site's desktop notifications (the profile's
+  notification presenter) and its page title, and reports them to the mailhub server's API like
+  any client; the server applies the account's notification setting and pushes the badge and
+  notification to the page over SSE, where they take the normal notification path.
+
+mailhub never reads the site's passwords, cookies or page content: the only things it reads
+are the page title (for an unread count such as "(3)") and the notifications the site sends.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QFile,
+    QIODevice,
+    QObject,
+    QRect,
+    QStandardPaths,
+    QTimer,
+    QUrl,
+    Signal,
+    Slot,
+)
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QIcon
+from PySide6.QtWebChannel import QWebChannel
+from PySide6.QtWebEngineCore import (
+    QWebEngineDownloadRequest,
+    QWebEngineNotification,
+    QWebEnginePage,
+    QWebEnginePermission,
+    QWebEngineProfile,
+    QWebEngineScript,
+    QWebEngineSettings,
+)
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import QFileDialog, QMainWindow, QSystemTrayIcon, QVBoxLayout, QWidget
+
+from mailhub.domain.web_accounts import (
+    belongs_to_site,
+    is_loopback_host,
+    may_notify,
+    notification_origins,
+    title_unread,
+)
+from mailhub.events import Event, EventBus
+from mailhub.services.accounts import AccountService
+from mailhub.services.web_accounts import WebAccountService
+
+log = logging.getLogger(__name__)
+
+BRIDGE_JS = Path(__file__).with_name("bridge.js")
+NAV = QWebEnginePage.NavigationType
+PERM = QWebEnginePermission.PermissionType
+
+
+@dataclass(frozen=True)
+class ShownNotification:
+    """A notification the window showed for the mailhub page (kept for tests and the tray)."""
+
+    title: str
+    body: str
+
+
+def _origin(url: QUrl | str) -> str:
+    """scheme://host[:port], lower case."""
+    p = urlsplit(url.toString() if isinstance(url, QUrl) else url)
+    return f"{p.scheme}://{p.netloc}".lower()
+
+
+def _downloads_dir() -> Path:
+    loc = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+    return Path(loc) if loc else Path.home() / "Downloads"
+
+
+class ApiClient:
+    """Calls the mailhub server with the session token, off the UI thread."""
+
+    def __init__(self, base_url: str, token: str) -> None:
+        self.base_url = base_url.rstrip("/")
+        self._token = token
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mailhub-shell-api")
+
+    def _call(self, method: str, path: str, body: dict[str, Any]) -> None:
+        req = urllib.request.Request(  # noqa: S310 - our own loopback server, http only
+            self.base_url + path,
+            data=json.dumps(body).encode(),
+            method=method,
+            headers={"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310
+                resp.read()
+        except Exception:  # the window must keep working when a report fails
+            log.warning("mailhub API call %s %s failed", method, path, exc_info=True)
+
+    def send(self, method: str, path: str, body: dict[str, Any]) -> None:
+        self._pool.submit(self._call, method, path, body)
+
+    def close(self) -> None:
+        self._pool.shutdown(wait=True)
+
+
+class ShellBridge(QObject):
+    """The only object the mailhub page's isolated-world script can call."""
+
+    slotReported = Signal(str)
+
+    @Slot(str)
+    def report(self, payload: str) -> None:
+        self.slotReported.emit(payload)
+
+
+Opener = Callable[[QUrl], None]
+
+
+class MailhubPage(QWebEnginePage):
+    """mailhub's own page. Anything that leaves mailhub's origin opens in the system browser."""
+
+    def __init__(
+        self, profile: QWebEngineProfile, origin: str, opener: Opener, parent: QObject
+    ) -> None:
+        super().__init__(profile, parent)
+        self._origin = origin
+        self._open = opener
+
+    def acceptNavigationRequest(self, url: QUrl | str, type: NAV, isMainFrame: bool) -> bool:
+        u = QUrl(url)
+        if _origin(u) == self._origin or u.scheme() in ("about", "data", "blob"):
+            return True
+        if isMainFrame or type == NAV.NavigationTypeLinkClicked:
+            if u.scheme() in ("http", "https", "mailto"):
+                self._open(u)
+            return False
+        return True
+
+    def createWindow(self, type: QWebEnginePage.WebWindowType) -> QWebEnginePage:
+        # New windows from mailhub (links in a mail) go to the system browser.
+        return _ExternalOpener(self.profile(), self._open, self)
+
+
+class _ExternalOpener(QWebEnginePage):
+    """Catches the first URL of a new window, hands it to the system browser, and goes away."""
+
+    def __init__(self, profile: QWebEngineProfile, opener: Opener, parent: QObject) -> None:
+        super().__init__(profile, parent)
+        self._open = opener
+        self._done = False
+
+    def acceptNavigationRequest(self, url: QUrl | str, type: NAV, isMainFrame: bool) -> bool:
+        u = QUrl(url)
+        if not self._done and u.scheme() in ("http", "https", "mailto"):
+            self._open(u)
+        if not self._done:
+            self._done = True
+            QTimer.singleShot(0, self.deleteLater)
+        return False
+
+
+class WebPage(QWebEnginePage):
+    """A page of a web account (the overlay or one of its pop-ups)."""
+
+    def __init__(self, account: WebAccountView, parent: QObject) -> None:
+        super().__init__(account.profile, parent)
+        self.account = account
+        self.permissionRequested.connect(self._permission)
+        self.windowCloseRequested.connect(self._close_requested)
+        s = self.settings()
+        s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, False)
+        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+
+    def _allowed(self, u: QUrl) -> bool:
+        scheme = u.scheme()
+        if scheme == "https" or scheme in ("about", "blob"):
+            return True
+        return (
+            scheme == "http"
+            and self.account.shell.allow_loopback_http
+            and is_loopback_host(u.host())
+        )
+
+    def acceptNavigationRequest(self, url: QUrl | str, type: NAV, isMainFrame: bool) -> bool:
+        u = QUrl(url)
+        if self._allowed(u):
+            return True
+        if u.scheme() == "mailto" and type == NAV.NavigationTypeLinkClicked:
+            QDesktopServices.openUrl(u)
+        log.info("blocked navigation to %s", u.scheme())
+        return False
+
+    def createWindow(self, type: QWebEnginePage.WebWindowType) -> QWebEnginePage:
+        return self.account.new_popup().page_
+
+    def _permission(self, permission: QWebEnginePermission) -> None:
+        """Only notifications, and only for the account's own site; everything else is denied."""
+        if permission.permissionType() == PERM.Notifications and may_notify(
+            permission.origin().toString(), self.account.url
+        ):
+            permission.grant()
+        else:
+            permission.deny()
+
+    def _close_requested(self) -> None:
+        self.account.page_closed(self)
+
+
+class PopupWindow(QMainWindow):
+    """A pop-up of a web account (sign-in, attachment preview), in the account's profile.
+
+    It is shown once its first address is known: pop-ups to the account's own site or (for
+    Outlook) to Microsoft sign-in stay here; any other link goes to the system browser.
+    """
+
+    def __init__(self, account: WebAccountView) -> None:
+        super().__init__(account.shell)
+        self.account = account
+        self.view = QWebEngineView(self)
+        self.page_ = _PopupPage(account, self)
+        self.view.setPage(self.page_)
+        self.setCentralWidget(self.view)
+        self.resize(520, 680)
+        self.page_.titleChanged.connect(self.setWindowTitle)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self.account.popups = [p for p in self.account.popups if p is not self]
+        super().closeEvent(event)
+        self.deleteLater()
+
+
+class _PopupPage(WebPage):
+    def __init__(self, account: WebAccountView, window: PopupWindow) -> None:
+        super().__init__(account, window)
+        self.window_ = window
+        self.decided = False
+
+    def acceptNavigationRequest(self, url: QUrl | str, type: NAV, isMainFrame: bool) -> bool:
+        u = QUrl(url)
+        if isMainFrame and not self.decided and u.scheme() not in ("about", "blob"):
+            self.decided = True
+            if not (self._allowed(u) and belongs_to_site(u.toString(), self.account.url)):
+                if u.scheme() in ("http", "https"):
+                    self.account.shell.open_external(u)
+                QTimer.singleShot(0, self.window_.close)
+                return False
+            self.window_.show()
+        return super().acceptNavigationRequest(u, type, isMainFrame)
+
+    def _close_requested(self) -> None:
+        self.window_.close()
+
+
+class WebAccountView:
+    """One web account in the window: its profile, its overlay view and its pop-ups."""
+
+    def __init__(self, shell: DesktopShell, account_id: int, url: str) -> None:
+        self.shell = shell
+        self.id = account_id
+        self.url = url
+        self.origin = _origin(url)
+        self.dir = shell.profiles_root / str(account_id)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        p = QWebEngineProfile(f"mailhub-web-{account_id}", shell)
+        p.setPersistentStoragePath(str(self.dir))
+        p.setCachePath(str(self.dir / "cache"))
+        # Cookies (also session cookies) are kept on disk, so the account stays signed in.
+        p.setPersistentCookiesPolicy(
+            QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies
+        )
+        p.setDownloadPath(str(_downloads_dir()))
+        p.setNotificationPresenter(self._notification)
+        p.downloadRequested.connect(self._download)
+        for origin in notification_origins(url):
+            p.queryPermission(QUrl(origin), PERM.Notifications).grant()
+        # Present as the Chrome it is: some sites turn away browsers they do not recognize.
+        p.setHttpUserAgent(re.sub(r"\s*QtWebEngine/\S+", "", p.httpUserAgent()))
+        self.profile = p
+        self.view = QWebEngineView(shell.container)
+        self.page = WebPage(self, self.view)
+        self.view.setPage(self.page)
+        self.view.hide()
+        self.page.titleChanged.connect(self._title)
+        self.popups: list[PopupWindow] = []
+        self._title_count: int | None = None
+        self._notifications: list[QWebEngineNotification] = []
+        self.view.load(QUrl(url))
+
+    # -- pop-ups, downloads, notifications ---------------------------------------------------------
+
+    def new_popup(self) -> PopupWindow:
+        w = PopupWindow(self)
+        self.popups.append(w)
+        return w
+
+    def page_closed(self, page: QWebEnginePage) -> None:
+        log.info("web account %s asked to close its main page; ignored", self.id)
+
+    def _download(self, download: QWebEngineDownloadRequest) -> None:
+        suggested = download.suggestedFileName() or "download"
+        target = self.shell.choose_save_path(suggested, str(_downloads_dir() / suggested))
+        if not target:
+            download.cancel()
+            return
+        path = Path(target)
+        download.setDownloadDirectory(str(path.parent))
+        download.setDownloadFileName(path.name)
+        download.accept()
+        self.shell.downloads.append(path)
+
+    def _notification(self, notification: QWebEngineNotification) -> None:
+        notification.show()
+        self._notifications = [*self._notifications[-9:], notification]  # keep them alive
+        self.shell.api.send(
+            "POST",
+            f"/api/v1/web-accounts/{self.id}/notification",
+            {"title": notification.title(), "body": notification.message()},
+        )
+
+    def _title(self, title: str) -> None:
+        count = title_unread(title)
+        if count != self._title_count:
+            self._title_count = count
+            self.shell.api.send(
+                "PUT", f"/api/v1/web-accounts/{self.id}/title-unread", {"count": count}
+            )
+
+    # -- lifetime ----------------------------------------------------------------------------------
+
+    def close(self) -> None:
+        """Delete pages before their profile (Qt requires it), so cookies are written out."""
+        for w in list(self.popups):
+            w.close()
+        self.popups.clear()
+        self._notifications.clear()
+        _delete_now(self.page, self.view)
+        _delete_now(self.profile)
+
+
+def _run_quietly(cmd: list[str]) -> None:
+    subprocess.run(  # noqa: S603 - fixed program; the arguments are plain strings
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=15,
+        check=False,
+    )
+
+
+def _delete_now(*objects: QObject) -> None:
+    """Delete Qt objects now, in order (pages must go before their profile)."""
+    for o in objects:
+        o.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+class DesktopShell(QMainWindow):
+    """mailhub's main window."""
+
+    _busEvent = Signal(str, int)
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        session_token: str,
+        accounts: AccountService,
+        web: WebAccountService,
+        bus: EventBus,
+        data_dir: Path,
+        profiles_root: Path,
+    ) -> None:
+        super().__init__()
+        self.setWindowTitle("mailhub")
+        self.resize(1280, 820)
+        self.base_url = base_url.rstrip("/")
+        self.origin = _origin(self.base_url)
+        self._token = session_token
+        self._accounts = accounts
+        self._web = web
+        self.allow_loopback_http = web.allow_loopback_http
+        self.profiles_root = profiles_root
+        self.api = ApiClient(self.base_url, session_token)
+        self.accounts: dict[int, WebAccountView] = {}
+        self.current: int | None = None
+        self.shown: list[ShownNotification] = []
+        self.downloads: list[Path] = []
+        self.external_opened: list[str] = []
+        self.choose_save_path: Callable[[str, str], str | None] = self._ask_save_path
+        self.open_external: Callable[[QUrl], None] = self._open_external
+
+        self.container = QWidget(self)
+        self.setCentralWidget(self.container)
+        app_profile_dir = data_dir / "desktop" / "app"
+        app_profile_dir.mkdir(parents=True, exist_ok=True)
+        self.app_profile = QWebEngineProfile("mailhub-app", self)
+        self.app_profile.setPersistentStoragePath(str(app_profile_dir))
+        self.app_profile.setCachePath(str(app_profile_dir / "cache"))
+        self.app_profile.setNotificationPresenter(self._mailhub_notification)
+        self.app_profile.queryPermission(QUrl(self.origin), PERM.Notifications).grant()
+        self.view = QWebEngineView(self.container)
+        layout = QVBoxLayout(self.container)  # the overlays are children outside the layout
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.view)
+        self.page = MailhubPage(
+            self.app_profile, self.origin, lambda u: self.open_external(u), self.view
+        )
+        self.view.setPage(self.page)
+        self.bridge = ShellBridge(self)
+        self.bridge.slotReported.connect(self._on_slot)
+        self.channel = QWebChannel(self)
+        self.channel.registerObject("mailhubShell", self.bridge)
+        self.page.setWebChannel(self.channel, QWebEngineScript.ScriptWorldId.ApplicationWorld)
+        self.page.scripts().insert(self._bridge_script())
+        self.page.loadStarted.connect(self._hide_all)
+        self.page.titleChanged.connect(lambda t: self.setWindowTitle(t or "mailhub"))
+
+        self.tray: QSystemTrayIcon | None = None
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = QSystemTrayIcon(QIcon.fromTheme("mail-unread"), self)
+            self.tray.setToolTip("mailhub")
+            self.tray.messageClicked.connect(self._tray_clicked)
+            self.tray.show()
+        self._last_notification: QWebEngineNotification | None = None
+
+        self._prune_profiles()
+        accounts.desktop_attached = True
+        self._busEvent.connect(self._on_bus)
+        self._unsubscribe = bus.subscribe(self._bus_listener)
+
+    # -- setup -------------------------------------------------------------------------------------
+
+    def _bridge_script(self) -> QWebEngineScript:
+        f = QFile(":/qtwebchannel/qwebchannel.js")
+        if not f.open(QIODevice.OpenModeFlag.ReadOnly):
+            raise RuntimeError("Qt WebChannel's qwebchannel.js is missing")
+        channel_js = bytes(f.readAll().data()).decode("utf-8")
+        f.close()
+        bridge_js = BRIDGE_JS.read_text("utf-8").replace("__MAILHUB_ORIGIN__", self.origin)
+        script = QWebEngineScript()
+        script.setName("mailhub-shell-bridge")
+        script.setSourceCode(channel_js + "\n" + bridge_js)
+        script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentReady)
+        script.setWorldId(QWebEngineScript.ScriptWorldId.ApplicationWorld)
+        script.setRunsOnSubFrames(False)
+        return script
+
+    def _prune_profiles(self) -> None:
+        """Delete browser profiles of web accounts removed while the window was not open."""
+        if not self.profiles_root.is_dir():
+            return
+        keep = {str(w.id) for w in self._web.list()}
+        for d in self.profiles_root.iterdir():
+            if d.is_dir() and d.name not in keep:
+                shutil.rmtree(d, ignore_errors=True)
+
+    def open_launch(self, launch_path: str = "/") -> None:
+        token = urllib.parse.quote(self._token)
+        self.view.load(QUrl(f"{self.base_url}/auth/launch?token={token}"))
+        if launch_path != "/":
+            self.page.loadFinished.connect(self._after_launch(launch_path))
+
+    def _after_launch(self, path: str) -> Callable[[bool], None]:
+        def go(_: bool) -> None:
+            self.page.loadFinished.disconnect(go)
+            self.view.load(QUrl(self.base_url + path))
+
+        return go
+
+    # -- placing the overlay -----------------------------------------------------------------------
+
+    def account_view(self, account_id: int) -> WebAccountView | None:
+        """The account's browser view, created on first use (None if it is not a web account)."""
+        if account_id in self.accounts:
+            return self.accounts[account_id]
+        try:
+            w = self._web.get(account_id)
+        except Exception:
+            return None
+        av = WebAccountView(self, account_id, w.url)
+        self.accounts[account_id] = av
+        return av
+
+    @Slot(str)
+    def _on_slot(self, payload: str) -> None:
+        try:
+            msg = json.loads(payload)
+            account = msg.get("account")
+            account_id = int(account) if account is not None else None
+        except (ValueError, TypeError, AttributeError):
+            return
+        if account_id is None:
+            self._hide_all()
+            return
+        av = self.account_view(account_id)
+        if av is None:
+            self._hide_all()
+            return
+        for other in self.accounts.values():
+            if other is not av:
+                other.view.hide()
+        z = self.view.zoomFactor()
+        top_left = self.view.mapTo(self.container, self.view.rect().topLeft())
+        rect = QRect(
+            top_left.x() + round(float(msg["x"]) * z),
+            top_left.y() + round(float(msg["y"]) * z),
+            round(float(msg["w"]) * z),
+            round(float(msg["h"]) * z),
+        )
+        av.view.setGeometry(rect)
+        av.view.show()
+        av.view.raise_()
+        self.current = account_id
+
+    def _hide_all(self) -> None:
+        for av in self.accounts.values():
+            av.view.hide()
+        self.current = None
+
+    # -- notifications -----------------------------------------------------------------------------
+
+    def _mailhub_notification(self, notification: QWebEngineNotification) -> None:
+        """A notification from the mailhub page (new mail, or forwarded from a web account)."""
+        shown = ShownNotification(notification.title(), notification.message())
+        self.shown.append(shown)
+        notification.show()
+        self._last_notification = notification
+        self.present(shown)
+
+    def present(self, shown: ShownNotification) -> None:
+        """Show a desktop notification: the freedesktop notification service on Linux (via
+        notify-send), otherwise the system tray (Windows, macOS notification centre)."""
+        notify_send = shutil.which("notify-send") if sys.platform.startswith("linux") else None
+        if notify_send:
+            cmd = [notify_send, "--app-name=mailhub", "--", shown.title, shown.body]
+            threading.Thread(target=_run_quietly, args=(cmd,), daemon=True).start()
+        elif self.tray is not None:
+            self.tray.showMessage(shown.title, shown.body)
+
+    def _tray_clicked(self) -> None:
+        self.showNormal()
+        self.activateWindow()
+        if self._last_notification is not None:
+            self._last_notification.click()
+
+    def _ask_save_path(self, suggested: str, default_path: str) -> str | None:
+        path, _ = QFileDialog.getSaveFileName(self, "Save file", default_path)
+        return path or None
+
+    def _open_external(self, url: QUrl) -> None:
+        self.external_opened.append(url.toString())
+        QDesktopServices.openUrl(url)
+
+    # -- account removal ---------------------------------------------------------------------------
+
+    def _bus_listener(self, event: Event) -> None:  # runs on the server thread
+        if event.kind == "account.removed" and event.data.get("web"):
+            self._busEvent.emit(event.kind, int(event.data["account_id"]))
+
+    @Slot(str, int)
+    def _on_bus(self, kind: str, account_id: int) -> None:
+        if kind == "account.removed":
+            self.drop_account(account_id)
+
+    def drop_account(self, account_id: int) -> None:
+        """Close a removed account's views and delete its browser profile from disk."""
+        av = self.accounts.pop(account_id, None)
+        path = self.profiles_root / str(account_id)
+        if av is None:
+            shutil.rmtree(path, ignore_errors=True)
+            return
+        av.profile.destroyed.connect(
+            lambda: QTimer.singleShot(500, lambda: shutil.rmtree(path, True))
+        )
+        av.close()
+
+    def shutdown(self) -> None:
+        """Close every browser view and profile (pages first) so cookies are written out."""
+        self._unsubscribe()
+        self._accounts.desktop_attached = False
+        for av in self.accounts.values():
+            av.close()
+        self.accounts.clear()
+        _delete_now(self.page, self.view)
+        _delete_now(self.app_profile)
+        if self.tray is not None:
+            self.tray.hide()
+        self.api.close()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        for av in self.accounts.values():
+            for w in list(av.popups):
+                w.close()
+        super().closeEvent(event)

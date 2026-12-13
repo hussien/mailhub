@@ -62,6 +62,7 @@ from mailhub.storage.models import (
     MessageTag,
     Tag,
 )
+from mailhub.storage.repos import IS_MAIL_ACCOUNT
 
 log = logging.getLogger(__name__)
 
@@ -419,7 +420,7 @@ class SearchService:
             return ServerResults()
         with self._sessions() as s:
             accounts = s.scalars(
-                select(Account).where(scope.apply(Account.id)).order_by(Account.id)
+                select(Account).where(scope.apply(Account.id), IS_MAIL_ACCOUNT).order_by(Account.id)
             ).all()
             plan: list[tuple[Account, frozenset[int] | None]] = [
                 (a, self._folder_ids(s, a.id, f)) for a in accounts

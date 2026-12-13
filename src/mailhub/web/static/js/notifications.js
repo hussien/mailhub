@@ -3,6 +3,8 @@
 // [data-unread-for="<account id>"] are updated for every account, and a desktop notification
 // is shown only for accounts that have notifications on, only when that account got a newer
 // message than before, and only after the user granted permission from the button.
+// Web accounts (Outlook on the web in the desktop window) report the site's own notifications
+// as SSE "web.notification" and badge changes as "web.unread"; they use the same badges.
 (() => {
   const ENDPOINT = "/ui/accounts/unread-counts";
   let last = null;            // Map account id -> {newest message id, synced} at the last fetch
@@ -12,7 +14,7 @@
   const canNotify = () => "Notification" in window && window.Notification.permission === "granted";
 
   function updateBadges(accounts) {
-    for (const a of accounts) {
+    for (const a of accounts || []) {
       document.querySelectorAll(`[data-unread-for="${a.id}"]`).forEach((el) => {
         el.textContent = a.unread > 0 ? String(a.unread) : "";
         el.dataset.count = String(a.unread);
@@ -33,6 +35,7 @@
     if (!r.ok) return;
     const data = await r.json();
     updateBadges(data.accounts);
+    updateBadges(data.web);
     if (notifyAllowed && last !== null) {
       for (const a of data.accounts) {
         const before = last.get(a.id);
@@ -55,9 +58,30 @@
     document.querySelectorAll("[data-notify-permission]").forEach((b) => { b.hidden = !show; });
   }
 
+  function webEvent(msg) {
+    let d;
+    try { d = JSON.parse(msg.data); } catch (_) { return; }
+    const id = Number(d.account_id);
+    if (!Number.isInteger(id)) return;
+    updateBadges([{ id, unread: Number(d.unread) || 0 }]);
+    if (msg.type === "web.notification" && d.notify && canNotify()) {
+      const title = d.title ? `${d.name}: ${d.title}` : `New in ${d.name}`;
+      try {
+        const n = new window.Notification(title, { body: d.body || "", tag: `mailhub-web-${id}` });
+        n.onclick = () => { window.focus(); window.location.assign(`/ui/web/${id}`); };
+      } catch (_) { /* see notify() */ }
+    }
+  }
+
   document.addEventListener("htmx:sseMessage", (e) => {
     const msg = e.detail;
-    if (!msg || msg.type !== "mail.changed" || seen.has(msg)) return;
+    if (!msg || seen.has(msg)) return;
+    if (msg.type === "web.notification" || msg.type === "web.unread") {
+      seen.add(msg);
+      webEvent(msg);
+      return;
+    }
+    if (msg.type !== "mail.changed") return;
     seen.add(msg);
     schedule(true);
   });
@@ -77,7 +101,7 @@
     if (window.htmx && document.body.hasAttribute("sse-connect")) {
       const watch = document.createElement("span");
       watch.hidden = true;
-      watch.setAttribute("hx-trigger", "sse:mail.changed");
+      watch.setAttribute("hx-trigger", "sse:mail.changed, sse:web.notification, sse:web.unread");
       watch.dataset.mailWatch = "";
       document.body.appendChild(watch);
       window.htmx.process(watch);

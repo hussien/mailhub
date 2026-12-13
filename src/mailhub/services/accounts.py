@@ -5,10 +5,12 @@ from __future__ import annotations
 import contextlib
 import html
 import re
+import shutil
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from sqlalchemy import delete, func, select
@@ -141,7 +143,13 @@ class AccountView:
     last_error_at: datetime | None
     last_sync_at: datetime | None
     pending_operations: int
-    auth: str = "password"  # "xoauth2": signs in with Microsoft
+    auth: str = "password"  # "xoauth2": signs in with Microsoft; "web": a web account
+    kind: str = "imap"
+    web_url: str = ""
+
+    @property
+    def is_web(self) -> bool:
+        return self.kind == AccountKind.WEB.value
 
 
 @dataclass(frozen=True)
@@ -185,6 +193,10 @@ class AccountService:
         self._clock = clock
         self._bus = bus
         self._test = tester
+        # Browser profiles (cookies) of web accounts live in ``web_profiles/<id>``. While the
+        # desktop window runs it owns them and deletes a removed account's profile itself.
+        self.web_profiles: Path | None = None
+        self.desktop_attached = False
 
     def password_for(self, account: Account) -> str | None:
         return self._secrets.get(account.secret_ref)
@@ -273,7 +285,7 @@ class AccountService:
 
     def config_of(self, account_id: int) -> ImapSmtpConfig:
         with self._sessions() as s:
-            return ImapSmtpConfig.from_json(dict(self._get(s, account_id).config))
+            return ImapSmtpConfig.from_json(dict(self._mail(s, account_id).config))
 
     def auth_of(self, account_id: int) -> tuple[str, str]:
         """(email, auth kind) of an account."""
@@ -288,7 +300,7 @@ class AccountService:
         a password account switches to Microsoft sign-in). Tested first; the account keeps
         its mail and resumes from its saved cursors. Returns a warning code, if any."""
         with self._sessions() as s:
-            ref = self._get(s, account_id).secret_ref
+            ref = self._mail(s, account_id).secret_ref
         warning = await self._test(config, secret)
         await self._engine.stop(account_id)  # drop the provider that holds the old credentials
         self._secrets.set(ref, secret)
@@ -304,6 +316,14 @@ class AccountService:
         a = s.get(Account, account_id)
         if a is None:
             raise NotFound(f"account {account_id} not found")
+        return a
+
+    def _mail(self, s: Session, account_id: int) -> Account:
+        a = self._get(s, account_id)
+        if a.is_web:
+            raise ValidationError(
+                "This is a web account: it signs in inside its own window and is not synced."
+            )
         return a
 
     def update(
@@ -336,13 +356,13 @@ class AccountService:
 
     async def pause(self, account_id: int) -> None:
         with self._sessions() as s, s.begin():
-            self._get(s, account_id).state = AccountState.PAUSED
+            self._mail(s, account_id).state = AccountState.PAUSED
         await self._engine.stop(account_id)
         self._bus.publish("sync.status", account_id=account_id, state="paused")
 
     async def resume(self, account_id: int, *, start_sync: bool = True) -> None:
         with self._sessions() as s, s.begin():
-            a = self._get(s, account_id)
+            a = self._mail(s, account_id)
             if a.state is AccountState.PAUSED:
                 a.state = AccountState.SYNCING
         if start_sync:
@@ -353,7 +373,7 @@ class AccountService:
     ) -> None:
         """Store new credentials and resume from the saved cursors (no full resync)."""
         with self._sessions() as s:
-            a = self._get(s, account_id)
+            a = self._mail(s, account_id)
             config = ImapSmtpConfig.from_json(dict(a.config))
             ref = a.secret_ref
         if config.auth != "password":
@@ -380,6 +400,7 @@ class AccountService:
         with self._sessions() as s, s.begin():
             a = self._get(s, account_id)
             ref, email, name = a.secret_ref, a.email, a.display_name or a.email
+            web = a.is_web
             groups_repo = AccountGroupRepo(s)
             groups = [g.name for g in groups_repo.containing(account_id)]
             fts.delete_for_account(s, account_id)
@@ -388,10 +409,15 @@ class AccountService:
             deleted_groups = groups_repo.delete_empty()
             in_scope = SettingsRepo(s).drop_from_scope([account_id])
             result = RemovalResult(email, in_scope, groups, deleted_groups)
-            NoticeRepo(s).add("account.removed", _removal_notice(name, result), self._clock.now())
-        with contextlib.suppress(Exception):
-            self._secrets.delete(ref)
-        self._bus.publish("account.removed", account_id=account_id)
+            notice = _web_removal_notice(name) if web else _removal_notice(name, result)
+            NoticeRepo(s).add("account.removed", notice, self._clock.now())
+        if ref:
+            with contextlib.suppress(Exception):
+                self._secrets.delete(ref)
+        if web and self.web_profiles is not None and not self.desktop_attached:
+            # Nobody has the profile open: delete its cookies and site data now.
+            shutil.rmtree(self.web_profiles / str(account_id), ignore_errors=True)
+        self._bus.publish("account.removed", account_id=account_id, web=web)
         return result
 
     def overview(self) -> list[AccountView]:
@@ -417,7 +443,9 @@ class AccountService:
                     a.last_error_at,
                     a.last_sync_at,
                     int(pending.get(a.id, 0)),
-                    str(dict(a.config).get("auth") or "password"),
+                    "web" if a.is_web else str(dict(a.config).get("auth") or "password"),
+                    a.kind.value,
+                    str(dict(a.config).get("web_url", "")) if a.is_web else "",
                 )
                 for a in s.scalars(select(Account).order_by(Account.id)).all()
             ]
@@ -438,6 +466,13 @@ class AccountService:
             return AccountStatus(
                 a.id, a.email, a.state.value, a.last_error, a.last_error_at, a.last_sync_at, pending
             )
+
+
+def _web_removal_notice(name: str) -> str:
+    return (
+        f"{name} (Outlook on the web) was removed. Its browser data on this computer "
+        "(cookies, sign-in) is deleted. Mail on the server is not touched."
+    )
 
 
 def _removal_notice(name: str, r: RemovalResult) -> str:

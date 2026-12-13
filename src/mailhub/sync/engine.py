@@ -1,4 +1,8 @@
-"""SyncEngine: starts and stops one AccountWorker task per active account."""
+"""SyncEngine: starts and stops one AccountWorker task per active account.
+
+Web accounts (``AccountKind.WEB``, Outlook on the web in the desktop window) have nothing to
+sync: they never get a worker.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +13,7 @@ from collections.abc import Callable
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from mailhub.storage.models import Account, AccountState
+from mailhub.storage.models import Account, AccountKind, AccountState
 from mailhub.sync.worker import AccountWorker
 
 WorkerFactory = Callable[[int], AccountWorker]
@@ -27,9 +31,15 @@ class SyncEngine:
             self.workers[account_id] = self._make(account_id)
         return self.workers[account_id]
 
+    def _is_web(self, account_id: int) -> bool:
+        with self._sessions() as s:
+            return s.scalar(select(Account.kind).where(Account.id == account_id)) is AccountKind.WEB
+
     def start(self, account_id: int) -> None:
         task = self.tasks.get(account_id)
         if task is not None and not task.done():
+            return
+        if self._is_web(account_id):
             return
         self.tasks[account_id] = asyncio.create_task(
             self.worker(account_id).run(), name=f"sync-{account_id}"
@@ -56,7 +66,8 @@ class SyncEngine:
         with self._sessions() as s:
             ids = s.scalars(
                 select(Account.id).where(
-                    Account.state.not_in([AccountState.PAUSED, AccountState.NEEDS_REAUTH])
+                    Account.state.not_in([AccountState.PAUSED, AccountState.NEEDS_REAUTH]),
+                    Account.kind != AccountKind.WEB,
                 )
             ).all()
         for i in ids:
@@ -72,7 +83,11 @@ class SyncEngine:
         """One pass for every active account, concurrently; failures stay per account."""
         with self._sessions() as s:
             ids = list(
-                s.scalars(select(Account.id).where(Account.state != AccountState.PAUSED)).all()
+                s.scalars(
+                    select(Account.id).where(
+                        Account.state != AccountState.PAUSED, Account.kind != AccountKind.WEB
+                    )
+                ).all()
             )
         results = await asyncio.gather(
             *(self.worker(i).sync_once() for i in ids), return_exceptions=True

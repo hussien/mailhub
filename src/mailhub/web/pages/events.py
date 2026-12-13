@@ -18,6 +18,9 @@ FORWARDED = {
     "account.needs_reauth",
     "account.removed",
     "tags.changed",
+    "web.accounts",
+    "web.notification",
+    "web.unread",
 }
 
 

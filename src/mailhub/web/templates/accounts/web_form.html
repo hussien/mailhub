@@ -1,0 +1,32 @@
+{# Add a web account (Outlook on the web in the desktop window). #}
+<section id="add-web-account" class="add-account add-web" aria-labelledby="add-web-title"
+         x-data="{ preset: {{ (web_form.get('web_preset') or 'm365') | tojson | forceescape }} }">
+  <h2 id="add-web-title">Add Outlook on the web account</h2>
+  <p class="help">For Microsoft 365 work or school mailboxes whose organization blocks mail apps
+    (no IMAP, no Sign in with Microsoft). mailhub's desktop window (<code>uv run mailhub --window</code>)
+    shows Microsoft's own Outlook on the web in its own browser profile: you sign in on Microsoft's
+    page, and mailhub never sees or stores your password. Its mail is not part of the unified
+    inbox or search.</p>
+  {% if web_error %}<p class="banner error" role="alert" data-web-error>Could not add the account: {{ web_error }}</p>{% endif %}
+  {% if web_added %}<p class="banner ok" role="status" data-web-added>Added {{ web_added.name }}.
+    <a href="/ui/web/{{ web_added.id }}">Open it</a></p>{% endif %}
+  {% if web_warning %}<p class="banner warn" role="status" data-web-warning>{{ web_warning }}</p>{% endif %}
+  <form hx-post="/ui/accounts/web/add" hx-target="#add-web-account" hx-swap="outerHTML"
+        hx-disabled-elt="find button[type=submit]">
+    <label>Type
+      <select name="web_preset" x-model="preset">
+        {% for key, p in web_presets.items() %}
+        <option value="{{ key }}"{% if (web_form.get('web_preset') or 'm365') == key %} selected{% endif %}>{{ p.label }}</option>
+        {% endfor %}
+      </select></label>
+    <label x-show="preset === 'custom'" x-cloak>Web address (https)
+      <input name="web_url" type="url" inputmode="url" placeholder="https://outlook.office.com/mail/"
+             value="{{ web_form.get('web_url', '') }}" maxlength="2000"></label>
+    <label>Email <input name="web_email" type="email" required value="{{ web_form.get('web_email', '') }}"
+             placeholder="you@university.ca"></label>
+    <label>Display name <input name="web_name" maxlength="200" value="{{ web_form.get('web_name', '') }}"
+             placeholder="e.g. Concordia"></label>
+    <label>Color <input name="web_color" type="color" value="{{ web_form.get('web_color') or suggested_color or '#3b82f6' }}"></label>
+    <button type="submit" class="primary">Add web account</button>
+  </form>
+</section>

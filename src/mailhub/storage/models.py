@@ -31,6 +31,9 @@ class AccountKind(enum.StrEnum):
     IMAP = "imap"
     GMAIL = "gmail"
     GRAPH = "graph"
+    # Outlook on the web (or another webmail) shown in the desktop window. No secret, folders
+    # or messages: never synced, never part of a mail scope (``AccountRepo`` leaves it out).
+    WEB = "web"
 
 
 class AccountState(enum.StrEnum):
@@ -75,6 +78,10 @@ class Account(Base):
     )
 
     __table_args__ = (UniqueConstraint("kind", "email", name="uq_account_kind_email"),)
+
+    @property
+    def is_web(self) -> bool:
+        return self.kind is AccountKind.WEB
 
 
 class AccountGroup(Base):

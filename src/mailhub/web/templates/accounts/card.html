@@ -1,3 +1,42 @@
+{% if a.is_web %}
+{# A web account: Outlook on the web in the desktop window. Nothing is synced or stored but
+   its browser profile (cookies) in the desktop window. #}
+<article class="account-card web-card" id="account-{{ a.id }}" data-account-id="{{ a.id }}" data-web-account x-data>
+  <header class="account-card-head">
+    <span class="account-dot" style="background: {{ a.color }}"></span>
+    <h2 class="account-name">{{ a.display_name }}</h2>
+    <span class="account-email">{{ a.email }}</span>
+    <span class="web-marker">web</span>
+  </header>
+  <p class="account-status web-status">Outlook on the web: <a href="/ui/web/{{ a.id }}">open in mailhub</a>
+    <span class="web-url">({{ a.web_url }})</span>. Not synced: not part of the unified inbox or search.</p>
+  {% if message %}<p class="banner ok" role="status">{{ message }}</p>{% endif %}
+  {% if error %}<p class="banner error" role="alert">{{ error }}</p>{% endif %}
+  <form class="account-settings" hx-post="/ui/accounts/{{ a.id }}/settings"
+        hx-target="closest .account-card" hx-swap="outerHTML">
+    <label>Name <input name="display_name" value="{{ a.display_name }}" maxlength="200"></label>
+    <label>Color <input type="color" name="color" value="{{ a.color }}"></label>
+    <label class="check"><input type="checkbox" name="notifications" value="1"
+           {% if a.notifications %}checked{% endif %}> Desktop notifications from this site (desktop window)</label>
+    <button type="submit" class="primary">Save</button>
+  </form>
+  <div class="account-actions">
+    <button type="button" class="danger" @click="$refs.confirm.showModal()">Remove…</button>
+  </div>
+  <dialog class="remove-dialog" x-ref="confirm" aria-labelledby="rm-title-{{ a.id }}">
+    <h3 id="rm-title-{{ a.id }}">Remove {{ a.display_name }}?</h3>
+    <p>This removes the web account from mailhub and deletes its browser data on this computer
+      (cookies and sign-in, site storage) kept by mailhub's desktop window. You will have to
+      sign in again if you add it back. Mail on the server is not touched.</p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel">Cancel</button>
+      <button type="button" class="danger" data-confirm-remove
+              hx-delete="/ui/accounts/{{ a.id }}" hx-target="closest .account-card"
+              hx-swap="outerHTML">Remove account</button>
+    </form>
+  </dialog>
+</article>
+{% else %}
 <article class="account-card" id="account-{{ a.id }}" data-account-id="{{ a.id }}" x-data>
   <header class="account-card-head">
     <span class="account-dot" style="background: {{ a.color }}"></span>
@@ -58,3 +97,4 @@
     </form>
   </dialog>
 </article>
+{% endif %}

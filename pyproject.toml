@@ -20,6 +20,12 @@ dependencies = [
 
 [project.scripts]
 mailhub = "mailhub.__main__:main"
+mailhub-desktop = "mailhub.desktop.app:main"
+
+[project.optional-dependencies]
+desktop = [
+    "pyside6>=6.8",
+]
 
 [dependency-groups]
 dev = [
@@ -34,6 +40,7 @@ dev = [
     "mypy>=1.11",
     "pytest-timeout>=2.4.0",
     "playwright>=1.66.0",
+    "pyside6>=6.8",
 ]
 
 [build-system]
@@ -51,6 +58,7 @@ markers = [
     "integration: needs local resources (SQLite file, keyring backends)",
     "docker: needs GreenMail/Radicale containers",
     "e2e: browser journeys with Playwright",
+    "desktop: the Qt WebEngine desktop window (headless: QT_QPA_PLATFORM=offscreen)",
 ]
 addopts = "-ra --strict-markers"
 timeout = 120

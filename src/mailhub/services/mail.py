@@ -22,6 +22,7 @@ from mailhub.domain.tags import TagChip
 from mailhub.domain.threading import ThreadItem, normalize_subject, parse_ids, thread_of
 from mailhub.services.tags import tags_for
 from mailhub.storage.models import Account, Folder, Message, MessageBody, MessageTag
+from mailhub.storage.repos import IS_MAIL_ACCOUNT
 
 ROLES: tuple[str, ...] = ("inbox", "sent", "drafts", "archive", "trash", "junk")
 ROLE_LABELS = {
@@ -290,7 +291,7 @@ class MailService:
             if folder.role in roles:
                 roles[folder.role] += info.unread
         accounts = self.s.scalars(
-            select(Account).where(scope.apply(Account.id)).order_by(Account.id)
+            select(Account).where(scope.apply(Account.id), IS_MAIL_ACCOUNT).order_by(Account.id)
         ).all()
         order = {r: i for i, r in enumerate(ROLES)}
 

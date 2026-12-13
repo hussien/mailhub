@@ -46,18 +46,72 @@ Works on Linux, macOS and Windows.
    - **Other IMAP providers:** use the host names and ports your provider publishes
      (usually IMAP 993 and SMTP 465 or 587 with SSL/STARTTLS).
 
-Options: `uv run mailhub --port 9000` uses another port; `--no-browser` only prints the link.
+Options: `uv run mailhub --port 9000` uses another port; `--no-browser` only prints the link;
+`--window` opens mailhub's own desktop window instead of your browser (see below).
 Data lives in your user data folder (override with `MAILHUB_DATA_DIR`). Passwords and tokens
 go to the system keychain; without one they go to an encrypted file and the app shows a notice.
 
 To update later: `git pull && uv sync`, then start it again.
 
+## Desktop window and Outlook on the web accounts
+
+Some Microsoft 365 work and school mailboxes (for example at universities) block every mail app:
+no IMAP and no Sign in with Microsoft for apps that are not approved by the organization. For
+those, mailhub can show **Microsoft's own Outlook on the web** as an account in its sidebar. Outlook
+on the web refuses to be shown inside another web page, so this works in mailhub's **desktop
+window**, which is a small browser built on Qt WebEngine (Chromium):
+
+```bash
+uv sync --extra desktop      # once; a development checkout (plain `uv sync`) already has it
+uv run mailhub --window      # or: uv run mailhub-desktop
+```
+
+- **Linux:** works on any desktop (X11 or Wayland). On a minimal system Qt needs a few system
+  libraries; on Ubuntu/Debian: `sudo apt install libegl1 libgl1 libopengl0 libxkbcommon0
+  libxkbcommon-x11-0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxshmfence1 libgbm1
+  libasound2t64 libfontconfig1 libdbus-1-3 libxkbfile1 libxcb-cursor0 libxcb-icccm4
+  libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-image0
+  libxcb-render-util0 libxcb-xkb1` (a normal desktop install has them).
+- **Windows and macOS:** nothing else to install. Start it from a terminal with the same command.
+
+Then on the **Accounts** page use **Add Outlook on the web account**: give it a name (e.g.
+Concordia), the email address, a colour, and pick *Microsoft 365 work or school*
+(`https://outlook.office.com/mail/`), *Outlook.com personal* (`https://outlook.live.com/mail/`) or
+a custom `https://` address. The account appears in the sidebar under your mail accounts with a
+small **web** marker. Click it and Outlook on the web opens in the area of the message list and
+reading pane, and follows it when you resize the window or drag the dividers. The first time you
+sign in on Microsoft's own page (with your organization's usual sign-in and MFA).
+
+What web accounts can do:
+- Everything Outlook on the web does (read, write, search, calendar), signed in like any browser.
+  Each account has its own browser profile (cookies) in the mailhub data folder under
+  `web-profiles/<id>/`, so two university accounts stay separate and stay signed in.
+- Outlook's own desktop notifications show as mailhub notifications (if notifications are on for
+  that account) and add a count to the account in the sidebar; opening the account clears it.
+  If the page title shows an unread count such as "(3)", that count is shown instead.
+- Sign-in and other pop-ups open in a mailhub window with the same profile; other links that open
+  a new window go to your normal browser. Downloads ask where to save (Downloads by default).
+  Sites get no permissions except notifications.
+
+What they cannot do:
+- Their mail is **not** in the unified inbox, search, tags, the account selection or groups, and
+  mailhub cannot send from them: mailhub never sees their mail, password or tokens. It reads only
+  the page title (for the count) and the notifications the site sends.
+- In a normal browser (`uv run mailhub`) the account page only shows a link that opens Outlook on
+  the web in a new tab.
+- Organizations can require a managed or compliant device (Conditional Access). If yours does,
+  Microsoft may refuse the sign-in in mailhub's window just as in any unmanaged browser.
+
+Removing a web account also deletes its browser profile (cookies and site data) from this
+computer.
+
 ## Develop
 
 ```bash
-uv run pytest -m "not e2e"          # unit + integration (GreenMail needs Java 17+)
+uv run pytest -m "not e2e and not desktop"   # unit + integration (GreenMail needs Java 17+)
 uv run playwright install chromium
 uv run pytest -m e2e                # browser tests
+QT_QPA_PLATFORM=offscreen uv run pytest -m desktop   # desktop window (headless; Linux libs above)
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
 

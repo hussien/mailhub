@@ -262,7 +262,7 @@ class MailActions:
         """Queue a message for sending from exactly this account. Returns its Message-ID."""
         with self._sessions() as s, s.begin():
             account = s.get(Account, account_id)
-            if account is None:
+            if account is None or account.is_web:
                 raise NotFound("sending account not found")
             if not draft.from_addr:
                 draft.from_addr = account.email

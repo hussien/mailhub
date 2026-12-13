@@ -42,6 +42,7 @@ from mailhub.security.secrets import SecretStore, open_secret_store
 from mailhub.services.accounts import AccountService
 from mailhub.services.mail_actions import MailActions
 from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
+from mailhub.services.web_accounts import WebAccountService
 from mailhub.storage.db import make_engine, make_sessionmaker, migrate
 from mailhub.storage.models import Account
 from mailhub.sync.engine import SyncEngine
@@ -54,6 +55,7 @@ from mailhub.web.api import messages as messages_api
 from mailhub.web.api import search as search_api
 from mailhub.web.api import settings as settings_api
 from mailhub.web.api import tags as tags_api
+from mailhub.web.api import web_accounts as web_api
 from mailhub.web.security import CSRF_COOKIE, SESSION_COOKIE, SecurityGuard, _eq
 from mailhub.web.templating import STATIC_DIR
 
@@ -88,6 +90,7 @@ class AppState:
     accounts: AccountService
     actions: MailActions
     microsoft: MicrosoftSignIn
+    web: WebAccountService
 
 
 def _status_for(exc: MailhubError) -> tuple[int, str]:
@@ -173,6 +176,7 @@ def create_app(
     sync = SyncEngine(sessions, make_worker)
     accounts = AccountService(sessions, secret_store, sync, the_clock, bus, test_connection)
     holder["accounts"] = accounts
+    accounts.web_profiles = settings.web_profiles_dir
     state = AppState(
         settings=settings,
         clock=the_clock,
@@ -194,6 +198,13 @@ def create_app(
             port=settings.port,
             env_client_id=settings.ms_client_id,
             servers=microsoft_servers,
+        ),
+        web=WebAccountService(
+            sessions,
+            accounts,
+            the_clock,
+            bus,
+            allow_loopback_http=settings.web_allow_loopback_http,
         ),
     )
 
@@ -239,6 +250,7 @@ def create_app(
     app.include_router(settings_api.router, prefix="/api/v1")
     app.include_router(tags_api.router, prefix="/api/v1")
     app.include_router(drafts_api.router, prefix="/api/v1")
+    app.include_router(web_api.router, prefix="/api/v1")
     app.include_router(pages.router)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app

@@ -14,6 +14,7 @@ from mailhub.web.pages import (
     search,
     settings,
     tags,
+    web_accounts,
 )
 
 router = APIRouter()
@@ -26,3 +27,4 @@ router.include_router(events.router)
 router.include_router(search.router)
 router.include_router(tags.router)
 router.include_router(settings.router)
+router.include_router(web_accounts.router)

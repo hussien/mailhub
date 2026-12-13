@@ -16,6 +16,7 @@ from mailhub.storage.models import (
     Account,
     AccountGroup,
     AccountGroupMember,
+    AccountKind,
     Folder,
     Message,
     Notification,
@@ -25,16 +26,28 @@ from mailhub.storage.models import (
 ACTIVE_SCOPE_KEY = "active_scope"
 
 
+# Mail accounts: the ones with folders and messages. Web accounts (AccountKind.WEB) are not:
+# they are never part of a scope, a group, the unified list, search or unread counts.
+IS_MAIL_ACCOUNT = Account.kind != AccountKind.WEB
+
+
 class AccountRepo:
+    """Mail accounts. ``web()`` lists the web accounts, which are kept apart."""
+
     def __init__(self, session: Session) -> None:
         self.s = session
 
     def list(self, scope: AccountScope) -> Sequence[Account]:
-        stmt = select(Account).where(scope.apply(Account.id)).order_by(Account.id)
+        stmt = select(Account).where(scope.apply(Account.id), IS_MAIL_ACCOUNT).order_by(Account.id)
         return self.s.scalars(stmt).all()
 
     def ids(self) -> set[int]:
-        return set(self.s.scalars(select(Account.id)).all())
+        return set(self.s.scalars(select(Account.id).where(IS_MAIL_ACCOUNT)).all())
+
+    def web(self) -> Sequence[Account]:
+        """Web accounts (Outlook on the web in the desktop window), oldest first."""
+        stmt = select(Account).where(Account.kind == AccountKind.WEB).order_by(Account.id)
+        return self.s.scalars(stmt).all()
 
     def get(self, account_id: int) -> Account:
         a = self.s.get(Account, account_id)

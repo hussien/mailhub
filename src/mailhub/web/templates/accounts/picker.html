@@ -1,7 +1,7 @@
 {# Account picker (loaded into #account-picker). Reloads itself after account changes. #}
 <div class="picker"
-     hx-get="/ui/accounts/picker?changed=1"
-     hx-trigger="accounts-changed from:body, sse:account.removed"
+     hx-get="/ui/accounts/picker?changed=1{% if web_open %}&amp;web_open={{ web_open }}{% endif %}"
+     hx-trigger="accounts-changed from:body, sse:account.removed, sse:web.accounts"
      hx-target="this" hx-swap="outerHTML"
      x-data="{ blocked: false,
                guard(e) {
@@ -45,8 +45,28 @@
     </ul>
     <p class="picker-hint" x-show="blocked" x-cloak role="alert">Keep at least one account selected.</p>
   </form>
-  {% else %}
+  {% elif not web_accounts %}
   <p class="empty">No accounts yet.</p>
+  {% endif %}
+
+  {% if web_accounts %}
+  {# Web accounts (Outlook on the web in the desktop window). Not a mail scope: no checkbox. #}
+  <ul class="picker-list picker-web" aria-label="Web accounts (open in the desktop window)">
+    {% for w in web_accounts %}
+    <li data-web-account-id="{{ w.id }}">
+      <a class="picker-web-link" href="/ui/web/{{ w.id }}" data-web-link="{{ w.id }}"
+         {% if web_open == w.id %}aria-current="page"{% endif %}
+         title="{{ w.email }}: Outlook on the web. Not part of the unified inbox or search.">
+        <span class="picker-web-gap" aria-hidden="true"></span>
+        <span class="account-dot" style="background: {{ w.color }}"></span>
+        <span class="picker-name">{{ w.display_name or w.email }}</span>
+        <span class="web-marker" aria-label="web account">web</span>
+        <span class="unread" data-unread-for="{{ w.id }}"
+              aria-label="new">{{ web_unread.get(w.id) or '' }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
   {% endif %}
 
   {% if groups %}

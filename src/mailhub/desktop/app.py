@@ -1,0 +1,68 @@
+"""``mailhub --window`` / ``mailhub-desktop``: the server in a thread plus the desktop window."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+
+from mailhub.config import Settings
+
+MISSING_QT = (
+    "The desktop window needs PySide6 (Qt WebEngine). Install it with:\n"
+    "    uv sync --extra desktop\n"
+    "then run `uv run mailhub --window` again. Browser mode (`uv run mailhub`) works without it."
+)
+
+
+def run_window(settings: Settings, *, open_path: str = "/") -> int:
+    try:
+        from PySide6.QtWidgets import QApplication
+
+        from mailhub.desktop.shell import DesktopShell
+    except ImportError as exc:  # optional dependency
+        print(MISSING_QT, file=sys.stderr)
+        print(f"({exc})", file=sys.stderr)
+        return 2
+
+    from mailhub.desktop.server import ServerThread
+    from mailhub.web.app import create_app
+
+    app = create_app(settings)
+    state = app.state.mh
+    server = ServerThread(app, settings.host, settings.port)
+    server.start()
+    qapp = QApplication.instance() or QApplication(sys.argv[:1])
+    qapp.setApplicationName("mailhub")
+    shell = DesktopShell(
+        base_url=f"http://{settings.host}:{settings.port}",
+        session_token=state.session_token,
+        accounts=state.accounts,
+        web=state.web,
+        bus=state.bus,
+        data_dir=settings.data_dir,
+        profiles_root=settings.web_profiles_dir,
+    )
+    shell.show()
+    shell.open_launch(open_path)
+    print(f"mailhub window open (server on http://{settings.host}:{settings.port}).")
+    try:
+        code = qapp.exec()
+    finally:
+        shell.shutdown()
+        qapp.processEvents()
+        shell.deleteLater()
+        qapp.processEvents()
+        server.stop()
+    return int(code)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="mailhub-desktop", description="mailhub desktop window")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args(argv)
+    sys.exit(run_window(Settings(port=args.port)))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,24 @@
+/* Web accounts (Outlook on the web in the desktop window): sidebar entries, the slot page. */
+.web-marker { font-size: 10px; line-height: 1.4; padding: 0 5px; border-radius: 8px; text-transform: uppercase;
+  letter-spacing: .04em; color: var(--muted); border: 1px solid var(--line); flex: none; }
+.picker-web { border-top: 1px dashed var(--line); padding-top: 4px; }
+.picker-web-link { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: var(--radius);
+  color: inherit; text-decoration: none; }
+.picker-web-link:hover { background: var(--sel); }
+.picker-web-link[aria-current="page"] { background: var(--sel); font-weight: 600; }
+/* Lines the dot up with the checkboxes of mail accounts above. */
+.picker-web-gap { display: inline-block; width: 20px; flex: none; }
+
+/* The slot spans the message list and reading pane columns. */
+.web-slot { grid-column: 1 / -1; position: relative; min-height: 0; overflow: auto; background: var(--bg); }
+.web-fallback { max-width: 640px; margin: 32px auto; padding: 16px 24px; border: 1px solid var(--line);
+  border-radius: var(--radius); background: var(--surface); }
+.web-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.web-head h1 { font-size: 1.3em; margin: 0; }
+.web-fallback code { background: var(--bg); padding: 1px 4px; border-radius: 3px; border: 1px solid var(--line); }
+.web-desktop-loading { display: none; padding: 24px; }
+/* Inside the desktop window (its script sets data-desktop-shell) the site's view covers the slot. */
+html[data-desktop-shell] .web-fallback { display: none; }
+html[data-desktop-shell] .web-desktop-loading { display: block; }
+.web-card .web-url { color: var(--muted); word-break: break-all; }
+.add-web { margin-top: 24px; }

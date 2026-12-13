@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from mailhub.domain.errors import MailhubError, NotFound, ValidationError
 from mailhub.domain.scope import AccountScope
+from mailhub.domain.web_accounts import WEB_PRESETS
 from mailhub.providers.imap_smtp.config import ImapSmtpConfig
 from mailhub.services.accounts import AccountService, AccountView
 from mailhub.storage.repos import (
@@ -100,7 +101,9 @@ def _view(request: Request, account_id: int) -> AccountView:
     raise NotFound(f"account {account_id} not found")
 
 
-def _picker_context(db: Session, notice: str | None = None) -> dict[str, Any]:
+def _picker_context(
+    request: Request, db: Session, notice: str | None = None, web_open: int | None = None
+) -> dict[str, Any]:
     accounts = AccountRepo(db).list(AccountScope.all())
     settings = SettingsRepo(db)
     scope, narrowed = settings.active_scope()
@@ -123,6 +126,9 @@ def _picker_context(db: Session, notice: str | None = None) -> dict[str, Any]:
         "notice": notice,
         "notices": NoticeRepo(db).unread(SCOPE_NOTICE_KINDS),
         "state_labels": STATE_LABELS,
+        "web_accounts": AccountRepo(db).web(),
+        "web_unread": {w.id: request.app.state.mh.web.badge(w.id) for w in AccountRepo(db).web()},
+        "web_open": web_open,
     }
 
 
@@ -132,8 +138,10 @@ def _picker(
     notice: str | None = None,
     *,
     changed: bool = False,
+    web_open: int | None = None,
 ) -> Response:
-    response = render(request, "accounts/picker.html", _picker_context(db, notice))
+    ctx = _picker_context(request, db, notice, web_open)
+    response = render(request, "accounts/picker.html", ctx)
     return _trigger(response, "scope-changed") if changed else response
 
 
@@ -183,10 +191,12 @@ def _int_list(values: list[str]) -> set[int]:
 
 
 @router.get("/ui/accounts/picker", response_class=HTMLResponse)
-def picker(request: Request, db: DbSession, changed: bool = False) -> Response:
+def picker(
+    request: Request, db: DbSession, changed: bool = False, web_open: int | None = None
+) -> Response:
     """The sidebar picker. ``changed=1`` (a reload after an account change) also tells the
-    page that the scope may have changed."""
-    return _picker(request, db, changed=changed)
+    page that the scope may have changed. ``web_open`` marks the web account being shown."""
+    return _picker(request, db, changed=changed, web_open=web_open)
 
 
 @router.post("/ui/accounts/scope", response_class=HTMLResponse)
@@ -239,7 +249,7 @@ def dismiss_notice(notice_id: int, request: Request, db: DbSession) -> Response:
 
 
 @router.get("/ui/accounts/unread-counts")
-def unread_counts(db: DbSession) -> JSONResponse:
+def unread_counts(request: Request, db: DbSession) -> JSONResponse:
     """Per-account unread inbox count and newest message, for badges and notifications."""
     accounts = AccountRepo(db).list(AccountScope.all())
     summary = AccountRepo(db).inbox_summary(AccountScope.all())
@@ -257,7 +267,12 @@ def unread_counts(db: DbSession) -> JSONResponse:
                 "newest_from": summary[a.id].newest_from,
             }
             for a in accounts
-        ]
+        ],
+        # Web accounts: badge only (their notifications arrive as SSE web.notification).
+        "web": [
+            {"id": w.id, "unread": request.app.state.mh.web.badge(w.id)}
+            for w in AccountRepo(db).web()
+        ],
     }
     return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
@@ -289,6 +304,8 @@ def accounts_page(
         "form": {},
         "security": SECURITY,
         "suggested_color": _svc(request).suggested_color(),
+        "web_presets": WEB_PRESETS,
+        "web_form": {},
     }
     return render(request, "accounts/page.html", ctx)
 
@@ -316,7 +333,8 @@ async def save_settings(account_id: int, request: Request) -> Response:
             account_id,
             display_name=_one(form, "display_name"),
             color=_one(form, "color") or None,
-            signature_html=_one(form, "signature"),
+            # Web accounts have no signature field: leave the stored one alone.
+            signature_html=None if _view(request, account_id).is_web else _one(form, "signature"),
             notifications=_one(form, "notifications") == "1",
         )
     except ValidationError as exc:
