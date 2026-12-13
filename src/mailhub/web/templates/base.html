@@ -40,7 +40,7 @@
   {% if secret_warning %}<div class="banner warn" role="status">{{ secret_warning }}</div>{% endif %}
   <div id="notices" aria-live="polite"></div>
   <header class="topbar">
-    <a class="brand" href="/" title="MailHub: inbox"><img src="/static/img/icon.svg" alt="MailHub" width="28" height="28"></a>
+    <a class="brand" href="/" title="MailHub: inbox"><img src="/static/img/logo.svg" alt="MailHub" width="40" height="40"></a>
     {# Search box (Sprint 3, search group): results replace the main area. #}
     <form class="topbar-search" role="search" action="/ui/search" method="get">
       <input type="search" name="q" value="{{ search_q | default('') }}" placeholder="Search mail"

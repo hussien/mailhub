@@ -18,7 +18,7 @@ def test_t_ui_30_about_page_shows_version_and_contact(app: Any, browser: TestCli
     assert '<link rel="icon" type="image/svg+xml" href="/static/img/icon.svg">' in home
     # The top-left brand is the icon, and pages are titled MailHub.
     assert (
-        '<a class="brand" href="/" title="MailHub: inbox"><img src="/static/img/icon.svg"' in home
+        '<a class="brand" href="/" title="MailHub: inbox"><img src="/static/img/logo.svg"' in home
     )
     assert "<title>MailHub</title>" in home
     assert "<title>About · MailHub</title>" in browser.get("/ui/about").text
