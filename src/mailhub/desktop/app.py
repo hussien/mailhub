@@ -7,6 +7,7 @@ import sys
 from collections.abc import Sequence
 
 from mailhub.config import Settings
+from mailhub.desktop.libcheck import explain_import_error, reexec_without_foreign_libs
 
 MISSING_QT = (
     "The desktop window needs PySide6 (Qt WebEngine). Install it with:\n"
@@ -16,11 +17,16 @@ MISSING_QT = (
 
 
 def run_window(settings: Settings, *, open_path: str = "/") -> int:
+    reexec_without_foreign_libs()  # conda/snap libraries on LD_LIBRARY_PATH break Qt WebEngine
     try:
         from PySide6.QtWidgets import QApplication
 
         from mailhub.desktop.shell import DesktopShell
-    except ImportError as exc:  # optional dependency
+    except ImportError as exc:  # optional dependency, or a system library clash
+        clash = explain_import_error(exc)
+        if clash is not None:
+            print(clash, file=sys.stderr)
+            return 3
         print(MISSING_QT, file=sys.stderr)
         print(f"({exc})", file=sys.stderr)
         return 2

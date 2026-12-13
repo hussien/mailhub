@@ -105,6 +105,20 @@ What they cannot do:
 Removing a web account also deletes its browser profile (cookies and site data) from this
 computer.
 
+**If the window fails with `libgssapi_krb5.so.2: undefined symbol: k5_buf_cstring`** (or another
+"undefined symbol" error): the Python running mailhub comes from conda/Anaconda/Miniforge or a
+snap, and its older Kerberos libraries clash with the system ones that Qt loads. mailhub already
+drops conda/snap folders from `LD_LIBRARY_PATH` and retries once; if the Python itself is the
+conda one, rebuild the environment on uv's own Python:
+
+```bash
+conda deactivate            # if a conda environment is active (repeat until none)
+cd mailhub
+rm -rf .venv
+UV_PYTHON_PREFERENCE=only-managed uv sync
+uv run mailhub --window
+```
+
 ## Sending safeguards and the activity log
 
 - **Undo send:** every message waits in the outbox before it leaves (10 seconds by default;
