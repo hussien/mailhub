@@ -434,7 +434,9 @@ async def test_t_acc_01_ms_refresh_failure_then_reauth_same_account(env: Env) ->
     assert "Signed in with Microsoft again" in page
     assert env.ms.begun[-1]["login_hint"] == box.email
     [b] = env.rows()
-    assert b.id == a.id and b.state is AccountState.SYNCING and b.last_error is None
+    # The re-queued sync may already have finished on a fast machine.
+    assert b.id == a.id and b.state in (AccountState.SYNCING, AccountState.IDLE)
+    assert b.last_error is None
     assert env.store.get(b.secret_ref) is not None
     assert old_secret is not None
 

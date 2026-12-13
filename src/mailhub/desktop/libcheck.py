@@ -32,11 +32,11 @@ def _foreign(path: str) -> bool:
 def cleaned_library_path(env: Mapping[str, str]) -> str | None:
     """``LD_LIBRARY_PATH`` without conda/snap folders, or None when nothing needs removing."""
     value = env.get("LD_LIBRARY_PATH", "")
-    parts = [p for p in value.split(os.pathsep) if p]
+    parts = [p for p in value.split(":") if p]
     keep = [p for p in parts if not _foreign(p)]
     if len(keep) == len(parts):
         return None
-    return os.pathsep.join(keep)
+    return ":".join(keep)  # LD_LIBRARY_PATH is colon-separated on every OS
 
 
 def python_is_foreign(base_prefix: str | None = None) -> bool:
