@@ -110,6 +110,11 @@ class Outbox:
             with self._sessions() as s, s.begin():
                 live = s.get(PendingOperation, row.id)
                 assert live is not None
+                if live.status == OperationStatus.IN_FLIGHT:
+                    # An earlier attempt was cut off (worker cancelled by pause or shutdown) and
+                    # may have finished on the wire: a send must look in Sent first.
+                    live.payload = {**live.payload, "check_sent": True}
+                    row.payload = live.payload
                 live.status = OperationStatus.IN_FLIGHT
             try:
                 await self._execute(row, provider)

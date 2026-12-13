@@ -53,6 +53,8 @@ class AccountWorker:
         self._sleep = sleeper
         self.breaker = CircuitBreaker(clock)
         self.provider: MailProvider | None = None
+        self._hint: asyncio.Event | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     # -- state ----------------------------------------------------------------------------
 
@@ -207,7 +209,8 @@ class AccountWorker:
 
     async def run(self) -> None:
         """Sync, then wait for a change hint or the poll interval; back off on errors."""
-        hint = asyncio.Event()
+        hint = self._hint = asyncio.Event()
+        self._loop = asyncio.get_running_loop()
         watcher: asyncio.Task[None] | None = None
         try:
             while True:
@@ -238,6 +241,12 @@ class AccountWorker:
                 with contextlib.suppress(BaseException):
                     await watcher
             await self.close()
+
+    def kick(self) -> None:
+        """Start a pass now (outbox work was queued). Safe to call from any thread."""
+        hint, loop = self._hint, self._loop
+        if hint is not None and loop is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(hint.set)
 
     async def _watch_inbox(self, hint: asyncio.Event) -> None:
         provider = self._provider()

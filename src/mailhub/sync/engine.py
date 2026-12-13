@@ -35,6 +35,13 @@ class SyncEngine:
             self.worker(account_id).run(), name=f"sync-{account_id}"
         )
 
+    def kick(self, account_id: int) -> None:
+        """Wake a running worker so queued outbox work is sent without waiting for a poll."""
+        task = self.tasks.get(account_id)
+        worker = self.workers.get(account_id)
+        if task is not None and not task.done() and worker is not None:
+            worker.kick()
+
     async def stop(self, account_id: int) -> None:
         task = self.tasks.pop(account_id, None)
         if task is not None:

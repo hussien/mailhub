@@ -7,7 +7,7 @@ MailService (threads, compose UI, bulk actions) on top of this.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from sqlalchemy import delete, select
@@ -63,9 +63,21 @@ def _remote(msgs: Sequence[Message]) -> list[Message]:
 
 
 class MailActions:
-    def __init__(self, sessions: sessionmaker[Session], clock: Clock) -> None:
+    def __init__(
+        self,
+        sessions: sessionmaker[Session],
+        clock: Clock,
+        on_queued: Callable[[int], None] | None = None,
+    ) -> None:
         self._sessions = sessions
         self._clock = clock
+        self._on_queued = on_queued
+
+    def _queued(self, account_ids: Iterable[int]) -> None:
+        """Called after commit: lets the account's worker send the new outbox rows now."""
+        if self._on_queued is not None:
+            for a in sorted(set(account_ids)):
+                self._on_queued(a)
 
     def _messages(self, s: Session, ids: Sequence[int]) -> list[Message]:
         rows = list(s.scalars(select(Message).where(Message.id.in_(list(ids)))).all())
@@ -111,7 +123,12 @@ class MailActions:
         if kind not in _FIELD:
             raise ValidationError(f"unknown action {kind!r}")
         with self._sessions() as s, s.begin():
-            return self._set_state_in(s, self._messages(s, message_ids), kind)
+            msgs = self._messages(s, message_ids)
+            accounts = [m.account_id for m in msgs]
+            op_ids = self._set_state_in(s, msgs, kind)
+        if op_ids:
+            self._queued(accounts)
+        return op_ids
 
     def _move_in(self, s: Session, msgs: Sequence[Message], target: Folder) -> list[int]:
         groups: dict[int, list[Message]] = defaultdict(list)
@@ -156,7 +173,11 @@ class MailActions:
             target = s.get(Folder, target_folder_id)
             if target is None or target.gone:
                 raise NotFound("target folder not found")
-            return self._move_in(s, self._messages(s, message_ids), target)
+            account_id = target.account_id
+            op_ids = self._move_in(s, self._messages(s, message_ids), target)
+        if op_ids:
+            self._queued([account_id])
+        return op_ids
 
     def _role_folder(self, s: Session, account_id: int, role: str) -> Folder | None:
         return s.scalar(
@@ -232,6 +253,7 @@ class MailActions:
                             outcome.op_ids = self._set_state_in(s, msgs, action, only_changed=True)
                 except ValidationError as exc:
                     outcome.error = str(exc)
+        self._queued(o.account_id for o in result.accounts if o.op_ids)
         return result
 
     def send(self, account_id: int, draft: Draft) -> str:
@@ -256,4 +278,5 @@ class MailActions:
                 idempotency_key=f"send:{mid}",
                 payload=send_payload(msg.as_bytes(), account.email, rcpts, mid),
             )
+        self._queued([account_id])
         return mid

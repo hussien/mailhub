@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from mailhub.domain.mime import parse_message
 from mailhub.providers.base import ChangeSet
 from mailhub.storage import fts
-from mailhub.storage.models import Folder, Message
+from mailhub.storage.models import Folder, Message, OperationStatus, PendingOperation
 
 PENDING_PREFIX = "pending:"
 
@@ -36,9 +36,31 @@ def _flag_state(flags: frozenset[str]) -> tuple[bool, bool]:
     return "\\seen" in lowered, "\\flagged" in lowered
 
 
+FLAG_OPS = ("flag", "unflag", "mark_read", "mark_unread")
+
+
+def _locally_pending(s: Session, folder: Folder) -> set[str]:
+    """Remote ids in this folder with a flag change still waiting in the outbox. The server's
+    flags for them are older than ours, so a sync pass must not overwrite the local state."""
+    ops = s.scalars(
+        select(PendingOperation).where(
+            PendingOperation.account_id == folder.account_id,
+            PendingOperation.kind.in_(FLAG_OPS),
+            PendingOperation.status.in_((OperationStatus.QUEUED, OperationStatus.IN_FLIGHT)),
+        )
+    ).all()
+    return {
+        str(rid)
+        for op in ops
+        if op.payload.get("folder") == folder.remote_id
+        for rid in op.payload.get("remote_ids", [])
+    }
+
+
 def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) -> ApplyStats:
     stats = ApplyStats()
     gen = cs.generation
+    pending = _locally_pending(s, folder)
 
     rows = s.scalars(select(Message).where(Message.folder_id == folder.id)).all()
     by_remote = {m.remote_id: m for m in rows}
@@ -52,6 +74,8 @@ def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) ->
         is_read, is_flagged = _flag_state(rm.flags)
         existing = by_remote.get(rm.remote_id)
         if existing is not None:
+            if rm.remote_id in pending:
+                continue
             if (existing.is_read, existing.is_flagged) != (is_read, is_flagged):
                 existing.is_read, existing.is_flagged = is_read, is_flagged
                 stats.updated += 1
@@ -100,7 +124,7 @@ def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) ->
 
     for rid, flags in cs.flags.items():
         row = by_remote.get(rid)
-        if row is None:
+        if row is None or rid in pending:
             continue
         is_read, is_flagged = _flag_state(flags)
         if (row.is_read, row.is_flagged) != (is_read, is_flagged):

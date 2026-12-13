@@ -131,7 +131,7 @@ def create_app(
         outbox=outbox,
         sync=sync,
         accounts=accounts,
-        actions=MailActions(sessions, the_clock),
+        actions=MailActions(sessions, the_clock, on_queued=sync.kick),
     )
 
     @asynccontextmanager
