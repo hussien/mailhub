@@ -50,6 +50,7 @@ class DraftIn(BaseModel):
     bcc: list[str] | None = None
     subject: str | None = Field(default=None, max_length=998)
     body_text: str | None = Field(default=None, max_length=5_000_000)
+    body_html: str | None = Field(default=None, max_length=5_000_000)
 
 
 class DraftPatch(BaseModel):
@@ -60,6 +61,7 @@ class DraftPatch(BaseModel):
     bcc: list[str] | None = None
     subject: str | None = Field(default=None, max_length=998)
     body_text: str | None = Field(default=None, max_length=5_000_000)
+    body_html: str | None = Field(default=None, max_length=5_000_000)
 
 
 def _out(d: DraftView) -> dict[str, Any]:
@@ -80,6 +82,7 @@ async def create_draft(body: DraftIn, request: Request) -> dict[str, Any]:
         bcc=body.bcc,
         subject=body.subject,
         body_text=body.body_text,
+        body_html=body.body_html,
         mode=body.mode,
         reply_to_message_id=body.reply_to_message_id,
     )
@@ -100,6 +103,7 @@ def patch_draft(draft_id: int, body: DraftPatch, request: Request) -> dict[str, 
         bcc=body.bcc,
         subject=body.subject,
         body_text=body.body_text,
+        body_html=body.body_html,
     )
     try:
         return _out(compose_service(request).update(draft_id, body.version, changes))

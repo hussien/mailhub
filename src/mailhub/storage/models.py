@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -223,6 +224,23 @@ class Draft(Base):
     sent_message_id: Mapped[str | None] = mapped_column(String(998), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class DraftImage(Base):
+    """An inline image of a draft, sent as a ``cid:`` part (multipart/related). The draft's
+    HTML refers to it as ``cid:<cid>``; the editor shows it from the draft's image URL."""
+
+    __tablename__ = "draft_image"
+    __table_args__ = (UniqueConstraint("draft_id", "cid"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    draft_id: Mapped[int] = mapped_column(ForeignKey("draft.id", ondelete="CASCADE"), index=True)
+    cid: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(100))
+    filename: Mapped[str] = mapped_column(String(255), default="")
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
 
 class Tag(Base):

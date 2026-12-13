@@ -2,7 +2,10 @@
 
 * ``GET /ui/reader/{id}``: the reading pane (header, actions, thread, attachments, body).
 * ``GET /ui/reader/{id}/frame``: the sanitized HTML body as its own document, shown only in a
-  sandboxed iframe (no scripts, opaque origin) and served with a strict CSP of its own.
+  sandboxed iframe (no scripts) and served with a strict CSP of its own. The sandbox keeps
+  the frame same-origin so the pane's own script (``static/js/reader.js``) can measure the
+  body and size the frame to it; nothing can run inside the frame (no ``allow-scripts``,
+  ``script-src`` falls back to ``'none'``). Quoted text is folded into ``<details>``.
 * ``POST /ui/reader/{id}/flag|unflag|unread|archive``: actions through the outbox.
 """
 
@@ -15,6 +18,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse
 from markupsafe import Markup
 
+from mailhub.domain.richtext import collapse_quotes
 from mailhub.domain.sanitize import linkify, sanitize_html
 from mailhub.services.reader import BodyState, ReaderService, ReaderView
 from mailhub.web.security import reader_frame_csp
@@ -75,7 +79,7 @@ def reader_frame(request: Request, message_id: int, remote: Remote = False) -> H
         cleaned = sanitize_html(
             body.html, allow_remote=remote, resolve_cid=lambda cid: svc.inline_image(body, cid)
         )
-        clean_html, css = cleaned.html, cleaned.css
+        clean_html, css = collapse_quotes(cleaned.html), cleaned.css
     response = render(
         request,
         "reader/frame.html",

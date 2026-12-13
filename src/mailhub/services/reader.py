@@ -131,7 +131,7 @@ def normalize_cid(cid: str) -> str:
     return unquote(cid).strip().strip("<>").strip().lower()
 
 
-def _inline_images(raw: bytes) -> dict[str, tuple[str, bytes]]:
+def inline_images(raw: bytes) -> dict[str, tuple[str, bytes]]:
     """Content-ID -> (content type, bytes) of small inline images."""
     out: dict[str, tuple[str, bytes]] = {}
     try:
@@ -253,7 +253,7 @@ class ReaderService:
     def store_body(self, message_id: int, raw: bytes) -> None:
         """Parse ``raw`` and cache it for ``message_id`` (body, preview, FTS)."""
         parsed = parse_message(raw)
-        images = _inline_images(raw)
+        images = inline_images(raw)
         attachments: list[dict[str, Any]] = []
         for a in parsed.attachments:
             item: dict[str, Any] = {

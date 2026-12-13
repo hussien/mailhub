@@ -9,7 +9,9 @@ is derived from it, so a double-clicked or retried send never creates a second o
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
+import hashlib
 import logging
 import re
 from collections.abc import Awaitable, Callable, Sequence
@@ -26,7 +28,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from mailhub.clock import Clock
 from mailhub.domain.compose import Draft as OutgoingDraft
-from mailhub.domain.compose import quote_text, signature_block
+from mailhub.domain.compose import InlineImage, signature_block
 from mailhub.domain.errors import Conflict, NotFound, ValidationError
 from mailhub.domain.mime import html_to_text, parse_message
 from mailhub.domain.recipients import (
@@ -37,9 +39,24 @@ from mailhub.domain.recipients import (
     reply_subject,
     threading_headers,
 )
+from mailhub.domain.richtext import (
+    ImageHook,
+    blank_lines,
+    cid_references,
+    forward_html,
+    html_to_plain,
+    outgoing_document,
+    parse_data_image,
+    quote_html,
+    replace_signature,
+    sanitize_outgoing_html,
+    signature_html,
+    text_to_html,
+)
 from mailhub.domain.scope import AccountScope
 from mailhub.services.mail_actions import MailActions
-from mailhub.storage.models import Account, Folder, Message, MessageBody
+from mailhub.services.reader import inline_images, normalize_cid
+from mailhub.storage.models import Account, DraftImage, Folder, Message, MessageBody
 from mailhub.storage.models import Draft as DraftRow
 from mailhub.storage.repos import AccountRepo, SettingsRepo
 
@@ -51,6 +68,16 @@ MAX_FIELD_ENTRIES = 500
 _COLOR = re.compile(r"#[0-9a-fA-F]{3,8}")
 # (account_id, folder remote id, message remote id) -> raw RFC 822 bytes of the original.
 RawFetcher = Callable[[int, str, str], Awaitable[bytes]]
+# Inline images of drafts (pasted or picked in the editor, sent as cid: parts).
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_DRAFT_IMAGES = 40
+MAX_DRAFT_IMAGE_TOTAL = 25 * 1024 * 1024
+IMAGE_MAGIC: dict[str, tuple[bytes, ...]] = {
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/gif": (b"GIF87a", b"GIF89a"),
+    "image/webp": (b"RIFF",),
+}
 
 
 @dataclass(frozen=True)
@@ -67,6 +94,7 @@ class DraftView:
     version: int
     sent_message_id: str | None
     updated_at: datetime
+    body_html: str | None = None  # None: a plain-text draft
 
     @property
     def sent(self) -> bool:
@@ -83,6 +111,7 @@ class DraftView:
             "bcc": self.bcc,
             "subject": self.subject,
             "body_text": self.body_text,
+            "body_html": self.body_html,
             "version": self.version,
             "sent": self.sent,
             "sent_message_id": self.sent_message_id,
@@ -129,7 +158,10 @@ class DraftChanges:
     cc: list[str] | None = None
     bcc: list[str] | None = None
     subject: str | None = None
+    # The body: ``body_html`` (sanitized; the text part is derived from it) wins over
+    # ``body_text``; ``body_text`` alone makes the draft plain text.
     body_text: str | None = None
+    body_html: str | None = None
 
 
 @dataclass
@@ -163,6 +195,8 @@ class _Original:
     preview: str
     has_attachments: bool
     body_text: str | None = None
+    body_html: str | None = None
+    images: dict[str, tuple[str, bytes]] = field(default_factory=dict)  # normalized cid ->
     attachment_names: list[str] | None = None
     reply_to: list[str] = field(default_factory=list)
     folder_remote_id: str = ""
@@ -183,6 +217,7 @@ def _view(d: DraftRow) -> DraftView:
         version=d.version,
         sent_message_id=d.sent_message_id,
         updated_at=d.updated_at,
+        body_html=d.body_html,
     )
 
 
@@ -296,14 +331,12 @@ class ComposeService:
             to: list[str] = []
             cc: list[str] = []
             subject = ""
-            body = signature_block(account.signature_html)
             if original is not None:
                 own = [a.email for a in AccountRepo(s).list(AccountScope.all())]
                 stored_in = s.get(Account, original.account_id)
-                subject, to, cc, quoted = self._prefill(
+                subject, to, cc = self._prefill(
                     fields.mode, original, own, stored_in.email if stored_in else None
                 )
-                body = f"{body}\n\n{quoted}" if body else f"\n\n{quoted}"
             d = DraftRow(
                 account_id=account.id,
                 reply_to_message_id=original.message_id if original else None,
@@ -312,7 +345,7 @@ class ComposeService:
                 cc_addrs=_clean_list(fields.cc, "Cc") if fields.cc is not None else cc,
                 bcc_addrs=_clean_list(fields.bcc, "Bcc") or [],
                 subject=fields.subject if fields.subject is not None else subject,
-                body_text=fields.body_text if fields.body_text is not None else body,
+                body_text="",
                 body_html=None,
                 version=1,
                 created_at=now,
@@ -320,15 +353,52 @@ class ComposeService:
             )
             s.add(d)
             s.flush()
+            if fields.body_html is not None:
+                d.body_html = sanitize_outgoing_html(
+                    fields.body_html, on_image=self._image_hook(s, d.id)
+                )
+                d.body_text = html_to_plain(d.body_html)
+            elif fields.body_text is not None:
+                d.body_text = fields.body_text
+            else:
+                body = blank_lines(2) + signature_html(account.signature_html)
+                if original is not None:
+                    hook = self._image_hook(s, d.id, original.images)
+                    body += blank_lines(1) + self._quote(fields.mode, original, hook)
+                d.body_html = sanitize_outgoing_html(body, on_image=self._image_hook(s, d.id))
+                d.body_text = html_to_plain(d.body_html)
+            s.flush()
             return _view(d)
 
     @staticmethod
     def _prefill(
         mode: str, o: _Original, own: list[str], account_address: str | None = None
-    ) -> tuple[str, list[str], list[str], str]:
+    ) -> tuple[str, list[str], list[str]]:
+        """Subject and recipients of a reply or forward."""
+        if mode == "forward":
+            return forward_subject(o.subject), [], []
+        rcpts = reply_recipients(
+            mode=mode,
+            from_addr=o.from_addr,
+            to=o.to_addrs,
+            cc=o.cc_addrs,
+            reply_to=o.reply_to or None,
+            own_addresses=own,
+            account_address=account_address,
+        )
+        return reply_subject(o.subject), rcpts.to, rcpts.cc
+
+    @staticmethod
+    def _quote(mode: str, o: _Original, on_image: ImageHook) -> str:
+        """The original as HTML: a blockquote for replies, a header block for forwards.
+        Its HTML is sanitized with the outgoing rules (remote images dropped; inline images
+        copied to the draft through ``on_image``)."""
         when = o.date.strftime("%a, %d %b %Y %H:%M UTC")
-        text = o.body_text if o.body_text is not None else o.preview
-        sender = o.from_addr or "unknown sender"
+        if o.body_html and o.body_html.strip():
+            inner = sanitize_outgoing_html(o.body_html, on_image=on_image)
+        else:
+            text = o.body_text if o.body_text is not None else o.preview
+            inner = text_to_html(text.rstrip("\n"))
         if mode == "forward":
             lines = [
                 "---------- Forwarded message ----------",
@@ -339,27 +409,17 @@ class ComposeService:
             ]
             if o.cc_addrs:
                 lines.append(f"Cc: {o.cc_addrs}")
-            lines += ["", text.rstrip("\n")]
+            notes: list[str] = []
             if o.attachment_names:
-                lines += [
-                    "",
+                notes.append(
                     "Attachments of the original message (not included): "
-                    + ", ".join(o.attachment_names),
-                ]
+                    + ", ".join(o.attachment_names)
+                )
             elif o.has_attachments and o.attachment_names is None:
-                lines += ["", "The original message has attachments (not included)."]
-            return forward_subject(o.subject), [], [], "\n".join(lines)
-        rcpts = reply_recipients(
-            mode=mode,
-            from_addr=o.from_addr,
-            to=o.to_addrs,
-            cc=o.cc_addrs,
-            reply_to=o.reply_to or None,
-            own_addresses=own,
-            account_address=account_address,
-        )
-        quoted = f"On {when}, {sender} wrote:\n{quote_text(text)}"
-        return reply_subject(o.subject), rcpts.to, rcpts.cc, quoted
+                notes.append("The original message has attachments (not included).")
+            return forward_html(lines, inner, notes)
+        sender = o.from_addr or "unknown sender"
+        return quote_html(f"On {when}, {sender} wrote:", inner)
 
     async def _load_original(self, message_id: int) -> _Original:
         with self._sessions() as s:
@@ -385,11 +445,19 @@ class ComposeService:
             body = s.get(MessageBody, m.id)
             if body is not None:
                 o.body_text = body.text or html_to_text(body.html)
+                o.body_html = body.html or None
                 o.attachment_names = [
                     str(a.get("filename") or "attachment")
                     for a in body.attachments
                     if not a.get("inline")
                 ]
+                for a in body.attachments:
+                    if a.get("content_id") and a.get("data"):
+                        with contextlib.suppress(ValueError):
+                            o.images[normalize_cid(str(a["content_id"]))] = (
+                                str(a.get("content_type", "")),
+                                base64.b64decode(str(a["data"])),
+                            )
         await self._enrich_from_server(o)
         return o
 
@@ -413,15 +481,107 @@ class ComposeService:
             parsed = parse_message(raw)
             if o.body_text is None:
                 o.body_text = parsed.text_body or html_to_text(parsed.html_body)
+                o.body_html = parsed.html_body or None
+                o.images = inline_images(raw)
             if o.attachment_names is None:
                 o.attachment_names = [a.filename for a in parsed.attachments if not a.inline]
+
+    # -- inline images -----------------------------------------------------------------------
+
+    def _store_image(
+        self, s: Session, draft_id: int, content_type: str, data: bytes, filename: str = ""
+    ) -> str:
+        """Keep an image with the draft; returns its Content-ID. The same bytes give the same
+        id, so a repeated paste or save stores nothing new."""
+        content_type = content_type.lower().strip()
+        magic = IMAGE_MAGIC.get(content_type)
+        if magic is None:
+            raise ValidationError("only PNG, JPEG, GIF and WebP images can be inserted")
+        if not data.startswith(magic) or (content_type == "image/webp" and data[8:12] != b"WEBP"):
+            raise ValidationError("the file is not the image it claims to be")
+        if len(data) > MAX_IMAGE_BYTES:
+            raise ValidationError("images can be at most 5 MB each")
+        cid = f"{hashlib.sha256(data).hexdigest()[:24]}@mailhub"
+        rows = s.execute(
+            select(DraftImage.cid, DraftImage.size).where(DraftImage.draft_id == draft_id)
+        ).all()
+        if any(r.cid == cid for r in rows):
+            return cid
+        if len(rows) >= MAX_DRAFT_IMAGES or sum(r.size for r in rows) + len(data) > (
+            MAX_DRAFT_IMAGE_TOTAL
+        ):
+            raise ValidationError("this message already has as many images as it can hold")
+        s.add(
+            DraftImage(
+                draft_id=draft_id,
+                cid=cid,
+                content_type=content_type,
+                filename=filename[:255],
+                size=len(data),
+                data=data,
+                created_at=self._clock.now(),
+            )
+        )
+        s.flush()
+        return cid
+
+    def _image_hook(
+        self,
+        s: Session,
+        draft_id: int,
+        foreign: dict[str, tuple[str, bytes]] | None = None,
+    ) -> ImageHook:
+        """Image policy of a draft's HTML: its own ``cid:`` images stay; ``data:`` images
+        (pasted HTML) and, when quoting, the original's inline images are copied into the
+        draft; everything else (remote images, unknown ids) is removed."""
+        known = set(s.scalars(select(DraftImage.cid).where(DraftImage.draft_id == draft_id)))
+
+        def store(content_type: str, data: bytes) -> str | None:
+            try:
+                cid = self._store_image(s, draft_id, content_type, data)
+            except ValidationError:
+                return None
+            known.add(cid)
+            return f"cid:{cid}"
+
+        def hook(src: str) -> str | None:
+            if src.lower().startswith("cid:"):
+                cid = src[4:]
+                if cid in known:
+                    return f"cid:{cid}"
+                found = (foreign or {}).get(normalize_cid(cid))
+                return store(*found) if found else None
+            data = parse_data_image(src)
+            return store(*data) if data else None
+
+        return hook
+
+    def add_image(self, draft_id: int, content_type: str, data: bytes, filename: str = "") -> str:
+        """Store an image pasted or picked in the editor. Returns its Content-ID."""
+        with self._sessions() as s, s.begin():
+            d = s.get(DraftRow, draft_id)
+            if d is None:
+                raise NotFound("draft not found")
+            if d.sent_message_id is not None:
+                raise ValidationError("this draft was already sent")
+            return self._store_image(s, draft_id, content_type, data, filename)
+
+    def image(self, draft_id: int, cid: str) -> tuple[str, bytes]:
+        """(content type, bytes) of a draft's inline image."""
+        with self._sessions() as s:
+            img = s.scalar(
+                select(DraftImage).where(DraftImage.draft_id == draft_id, DraftImage.cid == cid)
+            )
+            if img is None:
+                raise NotFound("image not found")
+            return img.content_type, img.data
 
     # -- saving ------------------------------------------------------------------------------
 
     def update(self, draft_id: int, version: int, changes: DraftChanges) -> DraftView:
         """Save with optimistic locking. A stale ``version`` raises ``DraftConflict`` with the
         server copy and changes nothing, unless the change would not alter the server copy
-        (e.g. the same save sent twice)."""
+        (e.g. the same save sent twice). HTML is sanitized before it is compared or stored."""
         to = _clean_list(changes.to, "To")
         cc = _clean_list(changes.cc, "Cc")
         bcc = _clean_list(changes.bcc, "Bcc")
@@ -431,23 +591,42 @@ class ComposeService:
                 raise NotFound("draft not found")
             current = _view(d)
             values: dict[str, Any] = {}
+            body_html, body_text, body_changed = d.body_html, d.body_text, False
+            if changes.body_html is not None:
+                body_html = sanitize_outgoing_html(
+                    changes.body_html, on_image=self._image_hook(s, draft_id)
+                )
+                body_text, body_changed = html_to_plain(body_html), True
+            elif changes.body_text is not None:
+                body_html, body_text, body_changed = None, changes.body_text, True
             if changes.account_id is not None and changes.account_id != d.account_id:
                 new_acct = s.get(Account, changes.account_id)
                 if new_acct is None:
                     raise NotFound("sending account not found")
                 values["account_id"] = new_acct.id
                 old_acct = s.get(Account, d.account_id)
-                body = changes.body_text if changes.body_text is not None else d.body_text
-                old_sig = signature_block(old_acct.signature_html) if old_acct else ""
-                if old_sig and old_sig in body:
-                    body = body.replace(old_sig, signature_block(new_acct.signature_html), 1)
-                    values["body_text"] = body
+                old_markup = old_acct.signature_html if old_acct else ""
+                if body_html is not None:
+                    swapped = replace_signature(
+                        body_html,
+                        signature_html(old_markup),
+                        signature_html(new_acct.signature_html),
+                    )
+                    if swapped != body_html:
+                        body_html, body_text, body_changed = swapped, html_to_plain(swapped), True
+                else:
+                    old_sig = signature_block(old_markup)
+                    if old_sig and old_sig in body_text:
+                        new_sig = signature_block(new_acct.signature_html)
+                        body_text, body_changed = body_text.replace(old_sig, new_sig, 1), True
+            if body_changed:
+                values["body_html"] = body_html
+                values["body_text"] = body_text
             for key, val in (
                 ("to_addrs", to),
                 ("cc_addrs", cc),
                 ("bcc_addrs", bcc),
                 ("subject", changes.subject),
-                ("body_text", changes.body_text),
             ):
                 if val is not None:
                     values.setdefault(key, val)
@@ -525,6 +704,21 @@ class ComposeService:
                 text=d.body_text,
                 message_id=mid,
             )
+            if d.body_html is not None:
+                images = {
+                    img.cid: img
+                    for img in s.scalars(select(DraftImage).where(DraftImage.draft_id == d.id))
+                }
+
+                def known_only(src: str) -> str | None:
+                    return src if src.lower().startswith("cid:") and src[4:] in images else None
+
+                clean = sanitize_outgoing_html(d.body_html, on_image=known_only)
+                out.html = outgoing_document(clean)
+                out.inline_images = [
+                    InlineImage(cid, images[cid].content_type, images[cid].data)
+                    for cid in cid_references(clean)
+                ]
             if d.mode in ("reply", "reply_all") and d.reply_to_message_id is not None:
                 orig = s.get(Message, d.reply_to_message_id)
                 if orig is not None:

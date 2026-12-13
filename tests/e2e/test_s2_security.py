@@ -134,7 +134,8 @@ def test_t_sec_04_hostile_mail_inert_sandboxed_remote_blocked(
     _open_reader(page, message_id)
     frame_el = page.locator("#reader iframe.reader-frame")
     sandbox = frame_el.get_attribute("sandbox") or ""
-    assert "allow-scripts" not in sandbox and "allow-same-origin" not in sandbox
+    # Never scripts. Same-origin only so the pane can size the frame (see reader.js).
+    assert "allow-scripts" not in sandbox and "allow-same-origin" in sandbox
     frame = frame_el.element_handle().content_frame()
     assert frame is not None
     frame.wait_for_selector("p.leak")
@@ -147,12 +148,17 @@ def test_t_sec_04_hostile_mail_inert_sandboxed_remote_blocked(
     assert frame.get_by_text("click me").get_attribute("href") is None
     assert frame.get_by_text("and me").get_attribute("href") is None
     assert frame.locator("p[dir=auto]").inner_text() == "مرحبا بالعالم"
-    # The frame cannot reach its parent (opaque origin, no scripts)
-    reach = frame.evaluate(
-        "() => { try { return window.parent.document.title }"
-        " catch (e) { return 'blocked:' + e.name } }"
+    # Nothing can run inside the frame: its hostile script did not touch the parent, and
+    # even a script element added to it later (here by the test driver) is not executed.
+    ran = frame.evaluate(
+        "() => { const s = document.createElement('script');"
+        " s.textContent = 'window.parent.document.title = \"pwned\"; window.__ran = 1';"
+        " document.body.appendChild(s); return window.__ran === 1 }"
     )
-    assert reach == "blocked:SecurityError"
+    assert ran is False
+    assert page.title() == "mailhub"
+    frame_csp = frame.evaluate("() => document.querySelectorAll('meta').length")
+    assert frame_csp == 2  # charset + referrer: none of the mail's own <meta> tags
     page.wait_for_timeout(800)  # give any stray load a chance to happen
     assert remote_requests == []
     assert dialogs == []

@@ -283,8 +283,9 @@ def test_t_sec_04_reader_renders_body_only_in_sandboxed_frame(app, browser: Test
     assert r.status_code == 200, r.text
     page = r.text
     assert "<html" not in page  # HTMX partial
-    assert 'sandbox="allow-popups allow-popups-to-escape-sandbox"' in page
-    assert "allow-scripts" not in page and "allow-same-origin" not in page
+    # Same-origin (so the pane can size the frame to the body) but never scripts.
+    assert 'sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"' in page
+    assert "allow-scripts" not in page
     assert f'src="/ui/reader/{mid}/frame"' in page
     assert "alert(1)" not in page and "track.example" not in page
     assert "Show remote images" in page
@@ -298,7 +299,8 @@ def test_t_sec_04_reader_renders_body_only_in_sandboxed_frame(app, browser: Test
     f = browser.get(f"/ui/reader/{mid}/frame")
     csp = f.headers["content-security-policy"]
     assert "default-src 'none'" in csp and "img-src data:;" in csp
-    assert "sandbox allow-popups" in csp and "allow-scripts" not in csp
+    assert "sandbox allow-same-origin allow-popups" in csp and "allow-scripts" not in csp
+    assert "script-src" not in csp  # falls back to default-src 'none'
     assert "frame-ancestors 'self'" in csp
     assert f.headers["x-frame-options"] == "SAMEORIGIN"
     assert "<script" not in f.text and "onclick" not in f.text and "javascript:" not in f.text
@@ -336,7 +338,9 @@ def test_s2_reader_uncached_without_credentials_needs_reauth(app, browser: TestC
     assert r.status_code == 200
     assert "Sign in to this account again" in r.text
     f = browser.get(f"/ui/reader/{mid}/frame")
-    assert f.status_code == 200 and '<body dir="auto"></body>' in f.text
+    assert (
+        f.status_code == 200 and '<body dir="auto"><div class="mh-scroll"></div></body>' in f.text
+    )
 
 
 def test_s2_reader_full_page_and_missing_message(app, browser: TestClient) -> None:  # type: ignore[no-untyped-def]

@@ -52,7 +52,9 @@ def reader_frame_csp(*, allow_remote: bool) -> str:
     """CSP of the sandboxed mail-body document (``/ui/reader/{id}/frame``): nothing may load
     or run except inline styles and inline (``data:``) images; remote images only after the
     user allowed them for this message. ``sandbox`` repeats the iframe's own sandbox, so the
-    document stays script-less and origin-less even when opened directly."""
+    document stays script-less even when opened directly. ``allow-same-origin`` (never with
+    ``allow-scripts``) only lets the parent page measure the body to size the frame: without
+    script permission nothing in the document can use that origin."""
     img = "img-src data:" + (" http: https:" if allow_remote else "")
     return "; ".join(
         [
@@ -63,7 +65,7 @@ def reader_frame_csp(*, allow_remote: bool) -> str:
             "base-uri 'none'",
             "form-action 'none'",
             "frame-ancestors 'self'",
-            "sandbox allow-popups allow-popups-to-escape-sandbox",
+            "sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox",
         ]
     )
 
