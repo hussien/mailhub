@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 Security = Literal["ssl", "starttls", "none"]
+AuthKind = Literal["password", "xoauth2"]
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,11 @@ class ImapSmtpConfig:
     smtp_security: Security = "ssl"
     append_sent: bool = True  # most IMAP servers do not save sent mail themselves
     timeout: float = 30.0
+    # "password": LOGIN with the stored password. "xoauth2": Microsoft OAuth; the stored secret
+    # is the token cache, and the token is bound to this client ID and authority.
+    auth: AuthKind = "password"
+    oauth_client_id: str = ""
+    oauth_authority: str = ""
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -61,6 +67,7 @@ def sign_in_hint(config: ImapSmtpConfig) -> str:
     if is_microsoft(config):
         return (
             "Outlook.com and most Microsoft 365 accounts no longer accept passwords from other "
-            "mail apps; they need Microsoft sign-in (OAuth), which mailhub adds in Sprint 5."
+            "mail apps; they need Microsoft sign-in (OAuth): use Sign in with Microsoft in the "
+            "Microsoft 365 section of the Accounts page instead."
         )
     return "Check the user name and password."

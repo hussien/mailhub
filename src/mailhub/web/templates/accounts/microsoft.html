@@ -1,0 +1,56 @@
+<section id="microsoft" class="ms-signin" aria-labelledby="ms-title">
+  <h2 id="ms-title">Microsoft 365 / Outlook</h2>
+  <p class="help">Work, school (Microsoft 365) and Outlook.com accounts sign in with Microsoft, not with a password.</p>
+  {% if ms_message %}<p class="banner ok" role="status" data-ms-message>{{ ms_message }}</p>{% endif %}
+  {% if ms_problem %}
+  <div class="banner error ms-problem" role="alert" data-ms-problem="{{ ms_problem.kind }}">
+    <p><strong>{{ ms_problem.title }}</strong> {{ ms_problem.message }}</p>
+    {% if ms_problem.it_request %}
+    <label class="wide">Message for your IT help desk
+      <textarea readonly rows="4" data-it-request>{{ ms_problem.it_request }}</textarea></label>
+    {% endif %}
+    {% if ms_problem.code or ms_problem.detail %}
+    <p class="help">Microsoft said:{% if ms_problem.code %} {{ ms_problem.code }}{% endif %}{% if ms_problem.detail %} – {{ ms_problem.detail }}{% endif %}</p>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if ms.configured %}
+  <p><a class="button primary" href="/auth/microsoft/start" data-ms-signin>Sign in with Microsoft</a>
+    <span class="help">Adds the account, or signs an existing one in again.</span></p>
+  {% endif %}
+
+  <form class="ms-settings" hx-post="/ui/accounts/microsoft" hx-target="#microsoft" hx-swap="outerHTML">
+    {% if ms_error %}<p class="banner error" role="alert">{{ ms_error }}</p>{% endif %}
+    <label>Application (client) ID
+      <input name="client_id" value="{{ ms_form.get('client_id', '' if ms.from_env else ms.client_id) }}"
+             placeholder="{{ ms.client_id if ms.from_env else '00000000-0000-0000-0000-000000000000' }}"
+             spellcheck="false" autocomplete="off" size="40"></label>
+    {% if ms.from_env %}<p class="help">Using the client ID from MAILHUB_MS_CLIENT_ID. Enter one here to override it.</p>{% endif %}
+    <details class="ms-advanced">
+      <summary>Advanced</summary>
+      <label>Sign-in authority
+        <input name="authority" value="{{ ms_form.get('authority', ms.authority) }}" spellcheck="false" size="50"></label>
+      <p class="help">Default: https://login.microsoftonline.com/common (work, school and personal accounts).
+        Use …/organizations for work and school only, or your tenant ID or domain if the app is registered for one organization.</p>
+    </details>
+    <button type="submit">Save</button>
+  </form>
+
+  <details class="ms-howto"{% if not ms.configured %} open{% endif %}>
+    <summary>How to register mailhub with Microsoft (one time)</summary>
+    <p class="help">Microsoft requires every mail app to be registered. mailhub ships no registration of its own, so you create one (free, no client secret).</p>
+    <ol>
+      <li>Open <strong>https://entra.microsoft.com</strong> → Applications → App registrations → <strong>New registration</strong>.
+        (No access in your university or company tenant? Use a free personal Azure / Microsoft Entra account; the app can still sign in work and school accounts.)</li>
+      <li>Name: <strong>mailhub</strong>.</li>
+      <li>Supported account types: <strong>Accounts in any organizational directory and personal Microsoft accounts</strong>.</li>
+      <li>Redirect URI: platform <strong>Public client/native (mobile &amp; desktop)</strong>, URI exactly <code data-redirect-uri>{{ ms_registered_uri }}</code>. Click Register.</li>
+      <li>Copy the <strong>Application (client) ID</strong> from the Overview page into the field above and click Save.</li>
+      <li>Optional: under API permissions → Add a permission → Microsoft Graph → Delegated permissions, add
+        {% for p in ms_permissions %}<code>{{ p }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.
+        Your organization's administrators can then approve them all at once.</li>
+    </ol>
+    <p class="help">Some organizations (many universities) let only approved apps read mail. If so, mailhub shows a message to send to your IT help desk.</p>
+  </details>
+</section>

@@ -10,6 +10,7 @@
   <div id="account-list" hx-get="/ui/accounts/list" hx-trigger="account-added from:body, sse:account.removed">
     {% include "accounts/list.html" %}
   </div>
+  {% include "accounts/microsoft.html" %}
   {% include "accounts/add_form.html" %}
 </section>
 {% endblock %}

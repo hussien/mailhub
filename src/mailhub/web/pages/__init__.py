@@ -4,13 +4,24 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from mailhub.web.pages import accounts, compose, events, inbox, reader, search, settings, tags
+from mailhub.web.pages import (
+    accounts,
+    compose,
+    events,
+    inbox,
+    microsoft,
+    reader,
+    search,
+    settings,
+    tags,
+)
 
 router = APIRouter()
 router.include_router(inbox.router)
 router.include_router(reader.router)
 router.include_router(compose.router)
 router.include_router(accounts.router)
+router.include_router(microsoft.router)
 router.include_router(events.router)
 router.include_router(search.router)
 router.include_router(tags.router)

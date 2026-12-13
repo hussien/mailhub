@@ -1,5 +1,6 @@
 <section id="add-account" class="add-account" aria-labelledby="add-title"
-         x-data="{ presets: {{ presets | tojson | forceescape }},
+         x-init="preset = $refs.form.elements.preset.value"
+         x-data="{ preset: '', presets: {{ presets | tojson | forceescape }},
                    apply(key) { const p = this.presets[key] || {};
                      for (const f of ['imap_host','imap_port','imap_security','smtp_host','smtp_port','smtp_security']) {
                        if (p[f] !== undefined) this.$refs.form.elements[f].value = p[f];
@@ -10,11 +11,14 @@
   <form x-ref="form" hx-post="/ui/accounts/add" hx-target="#add-account" hx-swap="outerHTML"
         hx-disabled-elt="find button[type=submit]">
     <label>Provider
-      <select name="preset" @change="apply($event.target.value)">
+      <select name="preset" @change="preset = $event.target.value; apply(preset)">
         {% for key, p in presets.items() %}
         <option value="{{ key }}"{% if form.get('preset', 'custom') == key %} selected{% endif %}>{{ p.label }}</option>
         {% endfor %}
       </select></label>
+    <p class="banner warn wide" x-show="preset === 'outlook'" x-cloak data-outlook-hint>
+      Most Microsoft 365 and Outlook.com accounts refuse passwords from mail apps.
+      Use <a href="#microsoft">Sign in with Microsoft</a> above instead.</p>
     <label>Email <input name="email" type="email" required value="{{ form.get('email', '') }}"></label>
     <label>User name <input name="username" value="{{ form.get('username', '') }}" placeholder="usually the email address"></label>
     <label>Password <input name="password" type="password" required autocomplete="new-password"></label>

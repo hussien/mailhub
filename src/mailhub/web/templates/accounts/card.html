@@ -29,6 +29,10 @@
     <button type="button" hx-post="/ui/accounts/{{ a.id }}/pause"
             hx-target="closest .account-card" hx-swap="outerHTML">Pause sync</button>
     {% endif %}
+    {% if a.auth == 'xoauth2' %}
+    <a class="button{% if a.state == 'needs_reauth' %} primary{% endif %}" data-ms-reauth
+       href="/auth/microsoft/start?account_id={{ a.id }}">Sign in with Microsoft again</a>
+    {% else %}
     <details class="reauth"{% if a.state == 'needs_reauth' %} open{% endif %}>
       <summary>Re-authenticate</summary>
       <form hx-post="/ui/accounts/{{ a.id }}/reauth" hx-target="closest .account-card" hx-swap="outerHTML">
@@ -36,6 +40,7 @@
         <button type="submit">Sign in again</button>
       </form>
     </details>
+    {% endif %}
     <button type="button" class="danger" @click="$refs.confirm.showModal()">Remove…</button>
   </div>
 
@@ -43,7 +48,7 @@
     <h3 id="rm-title-{{ a.id }}">Remove {{ a.display_name }}?</h3>
     <p>This deletes from this computer: all downloaded mail and folders of {{ a.email }},
       its drafts, its {{ a.pending_operations }} queued change(s) that were not sent yet,
-      and its stored password. Mail on the server is not touched.
+      and its stored password or Microsoft sign-in. Mail on the server is not touched.
       The account is also taken out of your account selection and saved groups.</p>
     <form method="dialog" class="dialog-actions">
       <button value="cancel">Cancel</button>

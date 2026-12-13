@@ -29,6 +29,7 @@ from mailhub.storage.repos import (
     SettingsRepo,
 )
 from mailhub.web.deps import DbSession
+from mailhub.web.pages.microsoft import landing_context
 from mailhub.web.templating import render
 
 router = APIRouter()
@@ -43,7 +44,8 @@ STATE_LABELS = {
 EMPTY_SCOPE_NOTICE = "At least one account must be selected, so all accounts are shown."
 NARROWED_NOTICE = "An account in your selection no longer exists; the selection was updated."
 
-# Connection presets for the add-account form (IMAP/SMTP only; OAuth arrives in Sprint 3).
+# Connection presets for the add-account form (password sign-in). Microsoft accounts that need
+# OAuth use Sign in with Microsoft (``web/pages/microsoft.py``) instead.
 PRESETS: dict[str, dict[str, Any]] = {
     "gmail": {
         "label": "Gmail (IMAP, app password)",
@@ -55,7 +57,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "smtp_security": "ssl",
     },
     "outlook": {
-        "label": "Outlook.com / Microsoft 365 (needs Microsoft sign-in, coming in Sprint 5)",
+        "label": "Outlook.com / Microsoft 365 (password; most need Sign in with Microsoft)",
         "imap_host": "outlook.office365.com",
         "imap_port": 993,
         "imap_security": "ssl",
@@ -264,9 +266,24 @@ def unread_counts(db: DbSession) -> JSONResponse:
 
 
 @router.get("/ui/accounts", response_class=HTMLResponse)
-def accounts_page(request: Request) -> HTMLResponse:
+def accounts_page(
+    request: Request,
+    ms_added: int | None = None,
+    ms_reauth: int | None = None,
+    smtp: str | None = None,
+    ms_problem: str | None = None,
+) -> HTMLResponse:
+    accounts = _svc(request).overview()
     ctx = {
-        "accounts": _svc(request).overview(),
+        **landing_context(
+            request,
+            ms_added=ms_added,
+            ms_reauth=ms_reauth,
+            smtp=smtp,
+            ms_problem=ms_problem,
+            emails={a.id: a.email for a in accounts},
+        ),
+        "accounts": accounts,
         "state_labels": STATE_LABELS,
         "presets": PRESETS,
         "form": {},

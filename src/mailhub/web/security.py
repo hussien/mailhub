@@ -19,7 +19,11 @@ SESSION_COOKIE = "mh_session"
 CSRF_COOKIE = "mh_csrf"
 CSRF_HEADER = "x-csrf-token"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-PUBLIC_PATHS = frozenset({"/healthz", "/auth/launch"})
+# Microsoft sends the browser back to http://localhost:{port}/auth/microsoft/callback (the
+# loopback redirect URI registered in Entra). The session cookie belongs to 127.0.0.1, so it is
+# not sent there: the route is public and accepts only a known, unexpired, single-use state.
+OAUTH_CALLBACK_PATH = "/auth/microsoft/callback"
+PUBLIC_PATHS = frozenset({"/healthz", "/auth/launch", OAUTH_CALLBACK_PATH})
 
 # Content-Security-Policy for app pages. Trade-off: the vendored Alpine.js standard build
 # evaluates x-data/x-on expressions with ``new Function`` and HTMX ``hx-on`` does the same, so
@@ -84,12 +88,10 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
 class SecurityGuard:
     def __init__(self, session_token: str, port: int) -> None:
         self.session_token = session_token
-        self.allowed_hosts = frozenset(
-            {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}", "127.0.0.1", "localhost"}
-        )
-        self.allowed_origins = frozenset(
-            {f"http://127.0.0.1:{port}", f"http://localhost:{port}", f"http://[::1]:{port}"}
-        )
+        self.allowed_hosts = frozenset({f"127.0.0.1:{port}", f"[::1]:{port}", "127.0.0.1"})
+        # localhost only for the OAuth callback (its registered redirect URI uses localhost).
+        self.callback_hosts = self.allowed_hosts | {f"localhost:{port}"}
+        self.allowed_origins = frozenset({f"http://127.0.0.1:{port}", f"http://[::1]:{port}"})
 
     async def __call__(
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -103,10 +105,14 @@ class SecurityGuard:
         if not is_loopback(client):
             return _error(403, "forbidden", "mailhub only accepts local connections")
         # DNS-rebinding defence: a page on another site resolving to 127.0.0.1 sends its own Host.
-        if request.headers.get("host", "") not in self.allowed_hosts:
+        path = request.url.path
+        hosts = self.callback_hosts if path == OAUTH_CALLBACK_PATH else self.allowed_hosts
+        if request.headers.get("host", "") not in hosts:
             return _error(403, "forbidden", "unexpected Host header")
+        if path == OAUTH_CALLBACK_PATH and request.method not in ("GET", "HEAD"):
+            return _error(405, "method_not_allowed", "the sign-in callback accepts only GET")
 
-        if request.url.path in PUBLIC_PATHS:
+        if path in PUBLIC_PATHS:
             return await call_next(request)
 
         bearer = request.headers.get("authorization", "")

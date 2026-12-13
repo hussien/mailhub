@@ -8,6 +8,7 @@ against someone who can read the whole data directory.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -41,30 +42,71 @@ def new_secret_ref() -> str:
     return "acct-" + pysecrets.token_hex(12)
 
 
+# Windows Credential Manager holds at most 2560 bytes per entry (UTF-16, so ~1280 characters).
+# OAuth token caches are larger, so long values are split over numbered entries.
+CHUNK_SIZE = 1000
+_CHUNKED = "mailhub-chunked:"
+
+
 class KeyringSecretStore:
     kind = "keyring"
 
-    def __init__(self, service: str = SERVICE) -> None:
+    def __init__(self, service: str = SERVICE, chunk_size: int = CHUNK_SIZE) -> None:
         self._service = service
+        self._chunk = chunk_size
+
+    def _get(self, name: str) -> str | None:
+        value: str | None = keyring.get_password(self._service, name)
+        return value
+
+    def _delete(self, name: str) -> None:
+        with contextlib.suppress(keyring.errors.PasswordDeleteError):  # already gone
+            keyring.delete_password(self._service, name)
+
+    def _chunks(self, head: str | None) -> int:
+        if head is None or not head.startswith(_CHUNKED):
+            return 0
+        try:
+            return int(head[len(_CHUNKED) :])
+        except ValueError:
+            return 0
 
     def set(self, ref: str, value: str) -> None:
         try:
-            keyring.set_password(self._service, ref, value)
+            old = self._chunks(self._get(ref))
+            if len(value) <= self._chunk and not value.startswith(_CHUNKED):
+                keyring.set_password(self._service, ref, value)
+                count = 0
+            else:
+                parts = [value[i : i + self._chunk] for i in range(0, len(value), self._chunk)]
+                for i, part in enumerate(parts, 1):
+                    keyring.set_password(self._service, f"{ref}#{i}", part)
+                keyring.set_password(self._service, ref, f"{_CHUNKED}{len(parts)}")
+                count = len(parts)
+            for i in range(count + 1, old + 1):
+                self._delete(f"{ref}#{i}")
         except keyring.errors.KeyringError as exc:
             raise SecretStoreError(f"could not save secret {ref}") from exc
 
     def get(self, ref: str) -> str | None:
         try:
-            value: str | None = keyring.get_password(self._service, ref)
-            return value
+            head = self._get(ref)
+            n = self._chunks(head)
+            if not n:
+                return head
+            parts = [self._get(f"{ref}#{i}") for i in range(1, n + 1)]
+            if any(p is None for p in parts):
+                raise SecretStoreError(f"secret {ref} is incomplete")
+            return "".join(p or "" for p in parts)
         except keyring.errors.KeyringError as exc:
             raise SecretStoreError(f"could not read secret {ref}") from exc
 
     def delete(self, ref: str) -> None:
         try:
-            keyring.delete_password(self._service, ref)
-        except keyring.errors.PasswordDeleteError:
-            pass  # already gone
+            n = self._chunks(self._get(ref))
+            self._delete(ref)
+            for i in range(1, n + 1):
+                self._delete(f"{ref}#{i}")
         except keyring.errors.KeyringError as exc:
             raise SecretStoreError(f"could not delete secret {ref}") from exc
 

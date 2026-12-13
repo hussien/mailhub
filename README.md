@@ -34,8 +34,15 @@ Works on Linux, macOS and Windows.
    and press Add. The connection is tested before anything is saved.
    - **Gmail:** turn on 2-Step Verification, create an app password at
      https://myaccount.google.com/apppasswords and use it as the password.
-   - **Outlook.com and most Microsoft 365 (university) accounts** only allow OAuth sign-in,
-     which arrives in Sprint 5. Until then they will fail the connection test.
+   - **Outlook.com and Microsoft 365 (work/university) accounts** use **Sign in with
+     Microsoft** (OAuth) in the Microsoft 365 / Outlook section of the Accounts page. One-time
+     setup: register mailhub in Microsoft Entra (https://entra.microsoft.com → App
+     registrations → New registration; name `mailhub`; account types "Accounts in any
+     organizational directory and personal Microsoft accounts"; redirect URI platform
+     "Public client/native (mobile & desktop)" with exactly
+     `http://localhost/auth/microsoft/callback`), then paste its Application (client) ID on the
+     Accounts page (or set `MAILHUB_MS_CLIENT_ID`). No client secret is needed. If your
+     organization requires admin approval, mailhub shows the message to send to IT.
    - **Other IMAP providers:** use the host names and ports your provider publishes
      (usually IMAP 993 and SMTP 465 or 587 with SSL/STARTTLS).
 

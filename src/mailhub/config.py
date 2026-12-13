@@ -21,6 +21,9 @@ class Settings:
     data_dir: Path = field(default_factory=_default_data_dir)
     port: int = 8765
     sync_window_days: int = 365
+    # Default Microsoft app registration (Application (client) ID) when none is saved in the
+    # app's settings. mailhub ships no client ID of its own.
+    ms_client_id: str = field(default_factory=lambda: os.environ.get("MAILHUB_MS_CLIENT_ID", ""))
 
     @property
     def host(self) -> str:

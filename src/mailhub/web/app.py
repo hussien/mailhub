@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Protocol
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -26,13 +27,21 @@ from mailhub.domain.errors import (
     RateLimited,
     ValidationError,
 )
+from mailhub.domain.microsoft import OFFICE365, MicrosoftServers
 from mailhub.events import EventBus
 from mailhub.providers.base import MailProvider
-from mailhub.providers.imap_smtp.adapter import ImapSmtpProvider, check_connection
+from mailhub.providers.imap_smtp.adapter import (
+    Credential,
+    ImapSmtpProvider,
+    TokenSource,
+    check_connection,
+)
 from mailhub.providers.imap_smtp.config import ImapSmtpConfig
+from mailhub.providers.microsoft.oauth import MicrosoftIdentity
 from mailhub.security.secrets import SecretStore, open_secret_store
 from mailhub.services.accounts import AccountService
 from mailhub.services.mail_actions import MailActions
+from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
 from mailhub.storage.db import make_engine, make_sessionmaker, migrate
 from mailhub.storage.models import Account
 from mailhub.sync.engine import SyncEngine
@@ -49,6 +58,21 @@ from mailhub.web.security import CSRF_COOKIE, SESSION_COOKIE, SecurityGuard, _eq
 from mailhub.web.templating import STATIC_DIR
 
 
+class Identity(Protocol):
+    """Microsoft sign-in client and token sources (MSAL in production, a fake in tests)."""
+
+    def client(self, client_id: str, authority: str) -> OAuthClient: ...
+
+    def token_source(
+        self,
+        client_id: str,
+        authority: str,
+        username: str,
+        cache: str,
+        persist: Callable[[str], None] | None = None,
+    ) -> TokenSource: ...
+
+
 @dataclass
 class AppState:
     settings: Settings
@@ -63,6 +87,7 @@ class AppState:
     sync: SyncEngine
     accounts: AccountService
     actions: MailActions
+    microsoft: MicrosoftSignIn
 
 
 def _status_for(exc: MailhubError) -> tuple[int, str]:
@@ -90,6 +115,8 @@ def create_app(
     secret_store: SecretStore | None = None,
     session_token: str | None = None,
     start_sync: bool = True,
+    microsoft: Identity | None = None,
+    microsoft_servers: MicrosoftServers = OFFICE365,
 ) -> FastAPI:
     settings = settings or Settings()
     settings.ensure_dirs()
@@ -103,9 +130,33 @@ def create_app(
     bus = EventBus()
     outbox = Outbox(sessions, the_clock, bus)
     holder: dict[str, AccountService] = {}
+    identity: Identity = microsoft or MicrosoftIdentity()
+    store = secret_store
 
-    def make_provider(account: Account, password: str) -> MailProvider:
-        return ImapSmtpProvider(ImapSmtpConfig.from_json(dict(account.config)), password)
+    def credential(config: ImapSmtpConfig, secret: str, ref: str | None = None) -> Credential:
+        """The stored secret is a password, or (xoauth2) a token cache that becomes a token
+        source; refreshed caches are written back under the account's secret ref."""
+        if config.auth != "xoauth2":
+            return secret
+
+        def persist(value: str) -> None:
+            if ref is not None:
+                store.set(ref, value)
+
+        return identity.token_source(
+            config.oauth_client_id,
+            config.oauth_authority,
+            config.username,
+            secret,
+            persist if ref is not None else None,
+        )
+
+    def make_provider(account: Account, secret: str) -> MailProvider:
+        config = ImapSmtpConfig.from_json(dict(account.config))
+        return ImapSmtpProvider(config, credential(config, secret, account.secret_ref))
+
+    async def test_connection(config: ImapSmtpConfig, secret: str) -> str | None:
+        return await check_connection(config, credential(config, secret))
 
     def make_worker(account_id: int) -> AccountWorker:
         return AccountWorker(
@@ -120,7 +171,7 @@ def create_app(
         )
 
     sync = SyncEngine(sessions, make_worker)
-    accounts = AccountService(sessions, secret_store, sync, the_clock, bus, check_connection)
+    accounts = AccountService(sessions, secret_store, sync, the_clock, bus, test_connection)
     holder["accounts"] = accounts
     state = AppState(
         settings=settings,
@@ -135,6 +186,15 @@ def create_app(
         sync=sync,
         accounts=accounts,
         actions=MailActions(sessions, the_clock, on_queued=sync.kick),
+        microsoft=MicrosoftSignIn(
+            sessions,
+            accounts,
+            identity,
+            the_clock,
+            port=settings.port,
+            env_client_id=settings.ms_client_id,
+            servers=microsoft_servers,
+        ),
     )
 
     @asynccontextmanager

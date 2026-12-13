@@ -19,7 +19,7 @@ import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any, TypeVar
+from typing import Any, Protocol, TypeVar
 
 from mailhub.domain.errors import (
     AuthExpired,
@@ -29,6 +29,7 @@ from mailhub.domain.errors import (
     Rejected,
     ValidationError,
 )
+from mailhub.domain.microsoft import IMAP_REFUSED, explain_smtp_error
 from mailhub.domain.search_query import ServerQuery
 from mailhub.providers.base import (
     ChangeHint,
@@ -74,6 +75,32 @@ _MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
 Sleeper = Callable[[float], Awaitable[None]]
 
 
+class TokenSource(Protocol):
+    """Gives a valid OAuth access token. Blocking (runs in worker threads). Raises AuthExpired
+    when the user must sign in again, ProviderUnavailable when the token service is down."""
+
+    def access_token(self) -> str: ...
+
+
+# A password (LOGIN) or a token source (SASL XOAUTH2).
+Credential = str | TokenSource
+
+
+def xoauth2_bytes(user: str, token: str) -> bytes:
+    """The SASL XOAUTH2 initial client response, before base64."""
+    return f"user={user}\x01auth=Bearer {token}\x01\x01".encode()
+
+
+def _xoauth2_smtp(server: smtplib.SMTP, user: str, token: str) -> None:
+    """``AUTH XOAUTH2 <base64>``. On failure the server sends a 334 challenge (a JSON error);
+    the client answers with an empty line and gets the final 5xx."""
+
+    def authobject(challenge: bytes | None = None) -> str:
+        return "" if challenge is not None else xoauth2_bytes(user, token).decode()
+
+    server.auth("XOAUTH2", authobject, initial_response_ok=True)
+
+
 def imap_date(d: datetime) -> str:
     return f"{d.day:02d}-{_MONTHS[d.month - 1]}-{d.year}"
 
@@ -99,8 +126,9 @@ def _unquote(raw: bytes) -> str:
 EHLO_NAME = "[127.0.0.1]"
 
 
-def open_smtp(c: ImapSmtpConfig, password: str) -> smtplib.SMTP:
+def open_smtp(c: ImapSmtpConfig, credential: Credential) -> smtplib.SMTP:
     """Connect, secure and log in. The caller closes the returned connection."""
+    token = None if isinstance(credential, str) else credential.access_token()
     server: smtplib.SMTP
     if c.smtp_security == "ssl":
         server = smtplib.SMTP_SSL(
@@ -116,8 +144,11 @@ def open_smtp(c: ImapSmtpConfig, password: str) -> smtplib.SMTP:
         if c.smtp_security == "starttls":
             server.starttls(context=ssl.create_default_context())
         server.ehlo()
-        if server.has_extn("auth"):
-            server.login(c.username, password)
+        if token is not None:
+            _xoauth2_smtp(server, c.username, token)
+        elif server.has_extn("auth"):
+            assert isinstance(credential, str)
+            server.login(c.username, credential)
     except BaseException:
         with contextlib.suppress(Exception):
             server.close()
@@ -208,6 +239,9 @@ def _map_errors(exc: BaseException, *, during_login: bool = False) -> MailhubErr
     ):
         return AuthExpired(f"login rejected: {exc}")
     if isinstance(exc, smtplib.SMTPAuthenticationError):
+        problem = explain_smtp_error(exc.smtp_code, exc.smtp_error)
+        if problem is not None:  # e.g. SMTP AUTH turned off by the tenant: signing in won't help
+            return Rejected(f"{problem.title} {problem.message}")
         return AuthExpired(f"SMTP login rejected: {exc.smtp_code}")
     if isinstance(exc, smtplib.SMTPRecipientsRefused | smtplib.SMTPSenderRefused):
         return Rejected(f"server refused the message: {exc}")
@@ -224,7 +258,7 @@ class ImapSmtpProvider:
     def __init__(
         self,
         config: ImapSmtpConfig,
-        password: str,
+        credential: Credential,
         *,
         sleeper: Sleeper = asyncio.sleep,
         poll_interval: float = POLL_INTERVAL,
@@ -232,7 +266,7 @@ class ImapSmtpProvider:
         page_size: int = PAGE_SIZE,
     ) -> None:
         self.config = config
-        self._password = password
+        self._credential = credential
         self._sleep = sleeper
         self.poll_interval = poll_interval
         self.idle_chunk = idle_chunk
@@ -246,6 +280,9 @@ class ImapSmtpProvider:
 
     def _open(self) -> imaplib.IMAP4:
         c = self.config
+        cred = self._credential
+        # A fresh token per new connection (cached by the token source until near expiry).
+        token = None if isinstance(cred, str) else cred.access_token()
         try:
             conn: imaplib.IMAP4
             if c.imap_security == "ssl":
@@ -264,7 +301,12 @@ class ImapSmtpProvider:
         with contextlib.suppress(OSError):  # avoid Nagle + delayed-ACK stalls on literals
             conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         try:
-            conn.login(c.username, self._password)
+            if token is not None:
+                sasl = xoauth2_bytes(c.username, token)
+                conn.authenticate("XOAUTH2", lambda _: sasl)
+            else:
+                assert isinstance(cred, str)
+                conn.login(c.username, cred)
         except Exception as exc:
             with contextlib.suppress(Exception):
                 conn.shutdown()
@@ -609,7 +651,7 @@ class ImapSmtpProvider:
 
         def smtp_send() -> None:
             try:
-                with open_smtp(c, self._password) as server:
+                with open_smtp(c, self._credential) as server:
                     server.sendmail(msg.from_addr, list(msg.recipients), msg.raw)
             except Exception as exc:
                 raise _map_errors(exc) from exc
@@ -706,12 +748,23 @@ def _server_says(exc: BaseException) -> str:
     return f" (server said: {text[:200]})"
 
 
-async def check_connection(config: ImapSmtpConfig, password: str) -> None:
-    """Check IMAP login and SMTP reachability/login. Raises ValidationError with a clear reason."""
-    provider = ImapSmtpProvider(config, password)
+async def check_connection(config: ImapSmtpConfig, credential: Credential) -> str | None:
+    """Check IMAP login and SMTP reachability/login. Raises ValidationError with a clear reason.
+
+    Returns a warning code when the account works for reading but not for sending
+    ("smtp_disabled": a Microsoft tenant turned SMTP AUTH off).
+    """
+    oauth = not isinstance(credential, str)
+    provider = ImapSmtpProvider(config, credential)
     try:
         await provider.connect()
     except AuthExpired as exc:
+        if oauth and isinstance(exc.__cause__, imaplib.IMAP4.error):
+            raise ValidationError(
+                f"{IMAP_REFUSED.title} {IMAP_REFUSED.message}{_server_says(exc)}"
+            ) from exc
+        if oauth:  # the token itself could not be refreshed
+            raise ValidationError(f"Microsoft sign-in failed: {exc}") from exc
         raise ValidationError(
             f"IMAP sign-in failed{_server_says(exc)}. {sign_in_hint(config)}"
         ) from exc
@@ -723,12 +776,16 @@ async def check_connection(config: ImapSmtpConfig, password: str) -> None:
         await provider.close()
 
     def smtp_check() -> None:
-        with open_smtp(config, password):
+        with open_smtp(config, credential):
             pass
 
     try:
         await asyncio.to_thread(smtp_check)
+    except MailhubError:
+        raise
     except smtplib.SMTPAuthenticationError as exc:
+        if oauth and explain_smtp_error(exc.smtp_code, exc.smtp_error) is not None:
+            return "smtp_disabled"
         raise ValidationError(
             f"SMTP sign-in failed{_server_says(exc)}. {sign_in_hint(config)}"
         ) from exc
@@ -736,6 +793,7 @@ async def check_connection(config: ImapSmtpConfig, password: str) -> None:
         raise ValidationError(
             f"Cannot reach the SMTP server {config.smtp_host}:{config.smtp_port} ({exc})"
         ) from exc
+    return None
 
 
 def parse_internal_date(value: str) -> datetime | None:

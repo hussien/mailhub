@@ -31,7 +31,9 @@ from mailhub.storage.models import (
 from mailhub.storage.repos import AccountGroupRepo, NoticeRepo, SettingsRepo
 from mailhub.sync.engine import SyncEngine
 
-ConnectionTester = Callable[[ImapSmtpConfig, str], Awaitable[None]]
+# Tests a configuration with its stored secret (a password, or an OAuth token cache).
+# Returns a warning code when the account works only in part (e.g. "smtp_disabled").
+ConnectionTester = Callable[[ImapSmtpConfig, str], Awaitable[str | None]]
 
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 MAX_NAME = 200
@@ -139,6 +141,13 @@ class AccountView:
     last_error_at: datetime | None
     last_sync_at: datetime | None
     pending_operations: int
+    auth: str = "password"  # "xoauth2": signs in with Microsoft
+
+
+@dataclass(frozen=True)
+class AddResult:
+    id: int
+    warning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -204,10 +213,29 @@ class AccountService:
         start_sync: bool = True,
     ) -> int:
         """Test the connection first; on any failure nothing is stored (T-ACC-02)."""
-        password = normalize_password(config, password)
-        await self._test(config, password)
+        result = await self.add_account(
+            config,
+            normalize_password(config, password),
+            display_name=display_name,
+            color=color,
+            start_sync=start_sync,
+        )
+        return result.id
+
+    async def add_account(
+        self,
+        config: ImapSmtpConfig,
+        secret: str,
+        *,
+        display_name: str = "",
+        color: str | None = None,
+        start_sync: bool = True,
+    ) -> AddResult:
+        """Add an IMAP/SMTP account whose secret is a password or an OAuth token cache.
+        The connection is tested first; on any failure nothing is stored."""
+        warning = await self._test(config, secret)
         ref = new_secret_ref()
-        self._secrets.set(ref, password)
+        self._secrets.set(ref, secret)
         try:
             with self._sessions() as s, s.begin():
                 a = Account(
@@ -231,7 +259,46 @@ class AccountService:
             raise
         if start_sync:
             self._engine.start(account_id)
-        return account_id
+        return AddResult(account_id, warning)
+
+    def find_imap_account(self, email: str) -> int | None:
+        """The IMAP account with this address (case-insensitive), if one exists."""
+        with self._sessions() as s:
+            found = s.scalar(
+                select(Account.id).where(
+                    Account.kind == AccountKind.IMAP, func.lower(Account.email) == email.lower()
+                )
+            )
+            return None if found is None else int(found)
+
+    def config_of(self, account_id: int) -> ImapSmtpConfig:
+        with self._sessions() as s:
+            return ImapSmtpConfig.from_json(dict(self._get(s, account_id).config))
+
+    def auth_of(self, account_id: int) -> tuple[str, str]:
+        """(email, auth kind) of an account."""
+        with self._sessions() as s:
+            a = self._get(s, account_id)
+            return a.email, str(dict(a.config).get("auth") or "password")
+
+    async def replace_credentials(
+        self, account_id: int, config: ImapSmtpConfig, secret: str, *, start_sync: bool = True
+    ) -> str | None:
+        """Sign an account in again with new credentials (and connection settings, e.g. when
+        a password account switches to Microsoft sign-in). Tested first; the account keeps
+        its mail and resumes from its saved cursors. Returns a warning code, if any."""
+        with self._sessions() as s:
+            ref = self._get(s, account_id).secret_ref
+        warning = await self._test(config, secret)
+        await self._engine.stop(account_id)  # drop the provider that holds the old credentials
+        self._secrets.set(ref, secret)
+        with self._sessions() as s, s.begin():
+            a = self._get(s, account_id)
+            a.config = config.to_json()
+            a.state, a.last_error, a.last_error_at = AccountState.SYNCING, None, None
+        if start_sync:
+            self._engine.start(account_id)
+        return warning
 
     def _get(self, s: Session, account_id: int) -> Account:
         a = s.get(Account, account_id)
@@ -289,6 +356,10 @@ class AccountService:
             a = self._get(s, account_id)
             config = ImapSmtpConfig.from_json(dict(a.config))
             ref = a.secret_ref
+        if config.auth != "password":
+            raise ValidationError(
+                "This account signs in with Microsoft: use Sign in with Microsoft again."
+            )
         password = normalize_password(config, password)
         await self._test(config, password)
         self._secrets.set(ref, password)
@@ -346,6 +417,7 @@ class AccountService:
                     a.last_error_at,
                     a.last_sync_at,
                     int(pending.get(a.id, 0)),
+                    str(dict(a.config).get("auth") or "password"),
                 )
                 for a in s.scalars(select(Account).order_by(Account.id)).all()
             ]
