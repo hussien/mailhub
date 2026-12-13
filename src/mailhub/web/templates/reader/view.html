@@ -15,6 +15,16 @@
       <dt>Date</dt><dd><time datetime="{{ v.date.isoformat() }}">{{ v.date.strftime("%a %d %b %Y %H:%M UTC") }}</time></dd>
     </dl>
     <div class="reader-tags tags" aria-label="Tags on this message">{{ chips(tags_own) }}</div>
+    {% if v.read_only %}
+    <p class="reader-read-only" role="note">
+      Read-only copy from Outlook on the web. Reply, forward, flag, move or delete it in Outlook;
+      tags are mailhub's own.
+    </p>
+    <div class="reader-actions" role="toolbar" aria-label="Message actions">
+      <a class="button" href="/ui/web/{{ v.account_id }}?open={{ v.message_id }}" data-open-in-web>Reply or forward in Outlook</a>
+      {% include "tags/_reader_menu.html" %}
+    </div>
+    {% else %}
     <div class="reader-actions" role="toolbar" aria-label="Message actions">
       <button type="button" hx-get="/ui/compose/{{ v.message_id }}?mode=reply" hx-target="#reader">Reply</button>
       <button type="button" hx-get="/ui/compose/{{ v.message_id }}?mode=reply_all" hx-target="#reader">Reply all</button>
@@ -30,6 +40,7 @@
       {% endif %}
       {% include "tags/_reader_menu.html" %}
     </div>
+    {% endif %}
   </header>
 
   {% if v.thread %}

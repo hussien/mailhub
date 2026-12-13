@@ -22,3 +22,6 @@ html[data-desktop-shell] .web-fallback { display: none; }
 html[data-desktop-shell] .web-desktop-loading { display: block; }
 .web-card .web-url { color: var(--muted); word-break: break-all; }
 .add-web { margin-top: 24px; }
+.picker-web li:has(.picker-web-check) { display: flex; align-items: center; gap: 0; padding-left: 4px; }
+.picker-web-check { flex: none; margin: 0 2px 0 0; }
+.picker-web li:has(.picker-web-check) .picker-web-link { flex: 1; min-width: 0; }

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from mailhub.domain.errors import NotFound, ValidationError
 from mailhub.domain.scope import AccountScope
 from mailhub.domain.send_safety import SendSettings
+from mailhub.domain.web_mail import collects
 from mailhub.storage.models import (
     Account,
     AccountGroup,
@@ -29,8 +30,9 @@ SENDING_KEY = "sending"
 ACTIVITY_KEY = "activity"
 
 
-# Mail accounts: the ones with folders and messages. Web accounts (AccountKind.WEB) are not:
-# they are never part of a scope, a group, the unified list, search or unread counts.
+# Mail accounts: the ones mailhub syncs and sends from. Web accounts (AccountKind.WEB) are not,
+# but when their mail is collected (read-only copies from Outlook on the web) they are part of
+# the account selection, groups, the unified list and search: see ``AccountRepo.ids``.
 IS_MAIL_ACCOUNT = Account.kind != AccountKind.WEB
 
 
@@ -45,7 +47,10 @@ class AccountRepo:
         return self.s.scalars(stmt).all()
 
     def ids(self) -> set[int]:
-        return set(self.s.scalars(select(Account.id).where(IS_MAIL_ACCOUNT)).all())
+        """Accounts that can be selected: mail accounts and web accounts whose mail is
+        collected."""
+        out = set(self.s.scalars(select(Account.id).where(IS_MAIL_ACCOUNT)).all())
+        return out | {a.id for a in self.web() if collects(dict(a.config))}
 
     def web(self) -> Sequence[Account]:
         """Web accounts (Outlook on the web in the desktop window), oldest first."""

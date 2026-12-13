@@ -53,6 +53,12 @@ MAX_INLINE_TOTAL = 5 * 1024 * 1024
 THREAD_LIMIT = 50
 
 
+WEB_PENDING = (
+    "Only the preview has been collected from Outlook on the web so far. The full text "
+    "arrives with the next collection, or open it in Outlook."
+)
+
+
 class BodyState(enum.StrEnum):
     READY = "ready"
     OFFLINE = "offline"  # not cached and the server cannot be reached
@@ -104,6 +110,7 @@ class ReaderView:
     html: str = ""
     attachments: list[AttachmentView] = field(default_factory=list)
     thread: list[ThreadItem] = field(default_factory=list)
+    read_only: bool = False  # a copy of a web account's mail (Outlook on the web)
 
     @property
     def has_html(self) -> bool:
@@ -219,6 +226,17 @@ class ReaderService:
             target = (m.account_id, folder.remote_id, m.remote_id)
             cached = s.get(MessageBody, message_id) is not None
             was_read = m.is_read
+            account = s.get(Account, m.account_id)
+            read_only = account is not None and account.is_web
+
+        if read_only:
+            # A copy from Outlook on the web: nothing to download, and the read state is
+            # Outlook's (opening it here does not mark it read there).
+            if mark_read and self._actions.activity is not None:
+                self._actions.activity.messages("read", [message_id])
+            detail = "" if cached else WEB_PENDING
+            state = BodyState.READY if cached else BodyState.OFFLINE
+            return self.view(message_id, scope, state=state, detail=detail)
 
         state, detail = BodyState.READY, ""
         if not cached:
@@ -312,7 +330,11 @@ class ReaderService:
             body = s.get(MessageBody, message_id)
             if body is None and state is BodyState.READY:
                 state = BodyState.OFFLINE
-                detail = "Not downloaded yet: you're offline or the server is down."
+                detail = (
+                    WEB_PENDING
+                    if account.is_web
+                    else "Not downloaded yet: you're offline or the server is down."
+                )
             thread: list[ThreadItem] = []
             if m.thread_key:
                 rows = s.scalars(
@@ -355,6 +377,7 @@ class ReaderService:
                     for a in (body.attachments if body else [])
                 ],
                 thread=thread,
+                read_only=account.is_web,
             )
 
     # -- actions ----------------------------------------------------------------------------

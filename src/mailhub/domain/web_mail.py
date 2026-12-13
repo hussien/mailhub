@@ -46,6 +46,15 @@ MAX_PREVIEW = 300
 MAX_ADDRESSES = 100
 MAX_BODY = 2_000_000  # characters
 SOURCES = ("json", "page")
+COLLECT_KEY = "collect"  # web account config: copy its mail into the unified inbox (default on)
+
+
+def collects(config: dict[str, Any]) -> bool:
+    """Whether a web account's mail is copied into the unified inbox. Set when the account is
+    added (on for Outlook on the web) and by its switch; accounts added before this feature
+    count as on when they are Outlook on the web."""
+    default = is_outlook_url(str(config.get("web_url", "")))
+    return bool(config.get(COLLECT_KEY, default))
 
 
 @dataclass(frozen=True)

@@ -7,10 +7,14 @@ client, so the events reach the page through the normal path).
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Body, Request
 from pydantic import BaseModel, Field
 
+from mailhub.domain.web_mail import parse_batch
 from mailhub.services.web_accounts import WebAccountService
+from mailhub.services.web_mail import WebMailService
 
 router = APIRouter()
 
@@ -90,3 +94,70 @@ def title_unread(account_id: int, body: TitleUnreadIn, request: Request) -> None
 @router.post("/web-accounts/{account_id}/seen", status_code=204)
 def seen(account_id: int, request: Request) -> None:
     _svc(request).seen(account_id)
+
+
+# -- read-only copies of the site's mail (collected by the desktop window) --------------------
+
+
+class CollectTargetOut(BaseModel):
+    id: int
+    base: str
+    interval: int
+
+
+class NeedItemOut(BaseModel):
+    remote_id: str
+    open_id: str
+
+
+class CollectedOut(BaseModel):
+    inserted: int
+    updated: int
+    deleted: int
+    need_items: list[NeedItemOut]
+
+
+class CollectStatusIn(BaseModel):
+    ok: bool
+    detail: str = Field(default="", max_length=2000)
+
+
+class RefreshIn(BaseModel):
+    account_id: int | None = None
+
+
+class RefreshOut(BaseModel):
+    window_open: bool
+
+
+def _mail(request: Request) -> WebMailService:
+    service: WebMailService = request.app.state.mh.web_mail
+    return service
+
+
+@router.get("/web-accounts/collect-targets")
+def collect_targets(request: Request) -> list[CollectTargetOut]:
+    return [CollectTargetOut(**t.__dict__) for t in _mail(request).targets()]
+
+
+@router.post("/web-accounts/{account_id}/collected")
+def collected(
+    account_id: int, request: Request, body: Annotated[dict[str, Any], Body()]
+) -> CollectedOut:
+    result = _mail(request).ingest(account_id, parse_batch(body))
+    return CollectedOut(
+        inserted=result.inserted,
+        updated=result.updated,
+        deleted=result.deleted,
+        need_items=[NeedItemOut(remote_id=r, open_id=o) for r, o in result.need_items],
+    )
+
+
+@router.post("/web-accounts/{account_id}/collect-status", status_code=204)
+def collect_status(account_id: int, body: CollectStatusIn, request: Request) -> None:
+    _mail(request).status(account_id, body.ok, body.detail)
+
+
+@router.post("/web-accounts/refresh")
+def refresh(body: RefreshIn, request: Request) -> RefreshOut:
+    return RefreshOut(window_open=_mail(request).request_refresh(body.account_id))

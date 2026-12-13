@@ -1,7 +1,7 @@
 {% from "tags/_chips.html" import chips %}
 {# Result rows. Highlights come as (text, is_match) segments: autoescaped, never |safe. #}
 {% for h in hits %}{% set m = h.row %}
-<div role="listitem" class="msg-row search-hit{% if not m.is_read %} unread{% endif %}{% if m.is_flagged %} flagged{% endif %}"
+<div role="listitem" class="msg-row search-hit{% if not m.is_read %} unread{% endif %}{% if m.is_flagged %} flagged{% endif %}{% if m.read_only %} read-only{% endif %}"
      data-message-id="{{ m.id }}" data-account-id="{{ m.account_id }}" data-source="{{ h.source }}" aria-selected="false"
      style="--acct: {{ m.account_color }}">
   <div class="cell">
@@ -14,6 +14,7 @@
       <span class="subject">{% if not m.is_read %}<span class="visually-hidden">Unread: </span>{% endif %}<span class="subject-text" dir="auto">{% if h.subject.segments %}{% for t, hit in h.subject.segments %}{% if hit %}<mark>{{ t }}</mark>{% else %}{{ t }}{% endif %}{% endfor %}{% else %}(no subject){% endif %}</span></span>
       <span class="snippet" dir="auto">{% for t, hit in h.snippet.segments %}{% if hit %}<mark>{{ t }}</mark>{% else %}{{ t }}{% endif %}{% endfor %}</span>
       <span class="icons">
+        {% if m.read_only %}<span class="icon read-only-mark" role="img" aria-label="Read-only copy from Outlook on the web" title="Read-only copy from Outlook on the web"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></span>{% endif %}
         {% if m.has_attachments %}<span class="icon attachment" role="img" aria-label="Has attachment" title="Has attachment"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10.5 4.5v6a2.5 2.5 0 0 1-5 0v-7a1.5 1.5 0 0 1 3 0v6.5a.5.5 0 0 1-1 0V4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span>{% endif %}
         {% if m.is_flagged %}<span class="icon flag" role="img" aria-label="Flagged" title="Flagged"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 14V2.5h8l-1.5 3 1.5 3h-8" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/></svg></span>{% endif %}
       </span>

@@ -22,6 +22,7 @@ FORWARDED = {
     "account.removed",
     "tags.changed",
     "web.accounts",
+    "web.collect",
     "web.notification",
     "web.unread",
 }

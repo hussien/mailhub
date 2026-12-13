@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from mailhub.clock import Clock
 from mailhub.domain.errors import NotFound, ValidationError
+from mailhub.domain.web_mail import collect_base, collects
 from mailhub.events import EventBus
 from mailhub.providers.imap_smtp.config import ImapSmtpConfig, normalize_password
 from mailhub.security.secrets import SecretStore, new_secret_ref
@@ -147,6 +148,8 @@ class AccountView:
     auth: str = "password"  # "xoauth2": signs in with Microsoft; "web": a web account
     kind: str = "imap"
     web_url: str = ""
+    web_collect: bool = False  # a web account whose inbox is copied (read-only)
+    web_collect_supported: bool = False  # Outlook on the web: its mail can be collected
 
     @property
     def is_web(self) -> bool:
@@ -198,6 +201,7 @@ class AccountService:
         # desktop window runs it owns them and deletes a removed account's profile itself.
         self.web_profiles: Path | None = None
         self.desktop_attached = False
+        self.web_loopback_http = False  # tests: a loopback http site counts as Outlook
         self.activity: ActivityLog | None = None  # set by the app
 
     def _log(self, action: str, account_id: int | None, detail: str = "", name: str = "") -> None:
@@ -461,6 +465,13 @@ class AccountService:
                     "web" if a.is_web else str(dict(a.config).get("auth") or "password"),
                     a.kind.value,
                     str(dict(a.config).get("web_url", "")) if a.is_web else "",
+                    a.is_web and collects(dict(a.config)),
+                    a.is_web
+                    and collect_base(
+                        str(dict(a.config).get("web_url", "")),
+                        allow_loopback_http=self.web_loopback_http,
+                    )
+                    is not None,
                 )
                 for a in s.scalars(select(Account).order_by(Account.id)).all()
             ]

@@ -46,6 +46,7 @@ from mailhub.services.mail_actions import MailActions
 from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
 from mailhub.services.send_safety import SendSafetyService
 from mailhub.services.web_accounts import WebAccountService
+from mailhub.services.web_mail import WebMailService
 from mailhub.storage.db import make_engine, make_sessionmaker, migrate
 from mailhub.storage.models import Account
 from mailhub.sync.engine import SyncEngine
@@ -94,6 +95,7 @@ class AppState:
     actions: MailActions
     microsoft: MicrosoftSignIn
     web: WebAccountService
+    web_mail: WebMailService
     activity: ActivityLog
     send_safety: SendSafetyService
 
@@ -189,6 +191,7 @@ def create_app(
     accounts = AccountService(sessions, secret_store, sync, the_clock, bus, test_connection)
     holder["accounts"] = accounts
     accounts.web_profiles = settings.web_profiles_dir
+    accounts.web_loopback_http = settings.web_allow_loopback_http
     accounts.activity = activity
     state = AppState(
         settings=settings,
@@ -218,6 +221,13 @@ def create_app(
             the_clock,
             bus,
             allow_loopback_http=settings.web_allow_loopback_http,
+        ),
+        web_mail=WebMailService(
+            sessions,
+            the_clock,
+            bus,
+            allow_loopback_http=settings.web_allow_loopback_http,
+            attached=lambda: accounts.desktop_attached,
         ),
         activity=activity,
         send_safety=SendSafetyService(

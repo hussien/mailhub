@@ -1,7 +1,7 @@
 {# Account picker (loaded into #account-picker). Reloads itself after account changes. #}
 <div class="picker"
      hx-get="/ui/accounts/picker?changed=1{% if web_open %}&amp;web_open={{ web_open }}{% endif %}"
-     hx-trigger="accounts-changed from:body, sse:account.removed, sse:web.accounts, sse:send.alert, sse:send.held, sse:send.failed"
+     hx-trigger="accounts-changed from:body, sse:account.removed, sse:web.accounts, sse:web.collect, sse:send.alert, sse:send.held, sse:send.failed"
      hx-target="this" hx-swap="outerHTML"
      x-data="{ blocked: false,
                guard(e) {
@@ -24,8 +24,9 @@
             hx-post="/ui/accounts/scope" hx-vals='{"all": "1"}'>All accounts</button>
   </div>
 
-  {% if accounts %}
+  {% if accounts or web_accounts %}
   <form class="picker-accounts" x-ref="form" hx-post="/ui/accounts/scope" hx-trigger="change">
+    {% if accounts %}
     <ul class="picker-list">
       {% for a in accounts %}
       <li data-account-id="{{ a.id }}" class="state-{{ a.state.value }}">
@@ -43,30 +44,40 @@
       </li>
       {% endfor %}
     </ul>
+    {% endif %}
+
+    {% if web_accounts %}
+    {# Web accounts (Outlook on the web in the desktop window). The link opens the site; the
+       checkbox (when its mail is copied read-only into the unified inbox) selects its copies. #}
+    <ul class="picker-list picker-web" aria-label="Web accounts (open in the desktop window)">
+      {% for w in web_accounts %}
+      <li data-web-account-id="{{ w.id }}">
+        {% if w.id in web_collecting %}
+        <input type="checkbox" class="picker-web-check" name="account_id" value="{{ w.id }}"
+               aria-label="Show {{ w.display_name or w.email }} mail (read-only copies)"
+               {% if w.id in selected %}checked{% endif %} @change="guard($event)">
+        {% endif %}
+        <a class="picker-web-link" href="/ui/web/{{ w.id }}" data-web-link="{{ w.id }}"
+           {% if web_open == w.id %}aria-current="page"{% endif %}
+           title="{{ w.email }}: Outlook on the web.{% if w.id in web_collecting %} Its inbox is copied read-only into the unified inbox.{% else %} Not part of the unified inbox or search.{% endif %}">
+          {% if w.id not in web_collecting %}<span class="picker-web-gap" aria-hidden="true"></span>{% endif %}
+          <span class="account-dot" style="background: {{ w.color }}"></span>
+          <span class="picker-name">{{ w.display_name or w.email }}</span>
+          <span class="web-marker" aria-label="web account">web</span>
+          {% if w.id in web_collecting and w.state.value == 'error' %}
+          <span class="picker-state" title="{{ w.last_error or 'Collecting its mail failed' }}">!</span>
+          {% endif %}
+          <span class="unread" data-unread-for="{{ w.id }}"
+                aria-label="new">{{ web_unread.get(w.id) or '' }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
     <p class="picker-hint" x-show="blocked" x-cloak role="alert">Keep at least one account selected.</p>
   </form>
-  {% elif not web_accounts %}
+  {% else %}
   <p class="empty">No accounts yet.</p>
-  {% endif %}
-
-  {% if web_accounts %}
-  {# Web accounts (Outlook on the web in the desktop window). Not a mail scope: no checkbox. #}
-  <ul class="picker-list picker-web" aria-label="Web accounts (open in the desktop window)">
-    {% for w in web_accounts %}
-    <li data-web-account-id="{{ w.id }}">
-      <a class="picker-web-link" href="/ui/web/{{ w.id }}" data-web-link="{{ w.id }}"
-         {% if web_open == w.id %}aria-current="page"{% endif %}
-         title="{{ w.email }}: Outlook on the web. Not part of the unified inbox or search.">
-        <span class="picker-web-gap" aria-hidden="true"></span>
-        <span class="account-dot" style="background: {{ w.color }}"></span>
-        <span class="picker-name">{{ w.display_name or w.email }}</span>
-        <span class="web-marker" aria-label="web account">web</span>
-        <span class="unread" data-unread-for="{{ w.id }}"
-              aria-label="new">{{ web_unread.get(w.id) or '' }}</span>
-      </a>
-    </li>
-    {% endfor %}
-  </ul>
   {% endif %}
 
   {% if groups %}
@@ -79,7 +90,7 @@
   </div>
   {% endif %}
 
-  {% if accounts %}
+  {% if accounts or web_collecting %}
   <form class="group-save" hx-post="/ui/accounts/groups">
     <input name="name" required maxlength="100" placeholder="Group name" aria-label="New group name">
     <button type="submit">Save as group</button>

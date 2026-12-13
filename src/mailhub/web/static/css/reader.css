@@ -29,3 +29,5 @@
 .reader-text p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 1em; unicode-bidi: plaintext; }
 .reader-text a { color: var(--accent); }
 .reader-notice { padding: 16px; color: var(--muted); }
+.reader-read-only { margin: 8px 0 0; padding: 6px 10px; border-radius: var(--radius); font-size: 13px;
+  color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, var(--bg)); }

@@ -244,3 +244,27 @@ async def bulk(request: Request, db: DbSession) -> HTMLResponse:
     if action in TAG_ACTIONS:
         response.headers["HX-Trigger"] = TAG_COUNTS_CHANGED  # sidebar counts only
     return response
+
+
+@router.post("/ui/inbox/refresh", response_class=HTMLResponse)
+def refresh(request: Request, db: DbSession) -> HTMLResponse:
+    """Check for new mail now in the selected accounts: mail accounts sync, and web accounts'
+    Outlook pages are collected again by the desktop window (only while it is open)."""
+    mh = request.app.state.mh
+    scope = _scope(db)
+    repo = AccountRepo(db)
+    mail_ids = [a.id for a in repo.list(scope)]
+    web_ids = [i for i in sorted(repo.ids()) if scope.contains(i) and i not in mail_ids]
+    for account_id in mail_ids:
+        mh.sync.kick(account_id)
+    window = True
+    for account_id in web_ids:
+        window = mh.web_mail.request_refresh(account_id) and window
+    if web_ids and not window:
+        text = (
+            "Checking for new mail. Outlook on the web accounts are collected only while "
+            "mailhub's desktop window is open (uv run mailhub --window)."
+        )
+    else:
+        text = "Checking for new mail…"
+    return render(request, "inbox/_refresh_status.html", {"text": text})

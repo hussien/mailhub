@@ -149,15 +149,16 @@ def test_t_web_03_sidebar_lists_web_accounts_with_links(app: Any, browser: TestC
     assert "background: #123456" in html
     assert "&lt;b&gt;Concordia&lt;/b&gt; &amp; co" in html and "<b>Concordia" not in html
     assert re.search(r'class="web-marker"[^>]*>web<', html)
-    # No checkbox for it: only the mail account can be selected as a mail scope.
-    assert re.findall(r'name="account_id" value="(\d+)"', html) == [str(mail)]
+    # Outlook on the web: its mail is copied (read-only), so it can be selected too.
+    assert re.findall(r'name="account_id" value="(\d+)"', html) == [str(mail), str(wid)]
     # The open account is marked when the picker is loaded for its page.
     html = browser.get(f"/ui/accounts/picker?web_open={wid}").text
     assert 'aria-current="page"' in html and f"web_open={wid}" in html
 
 
 def test_t_web_03_only_web_accounts_still_show_the_picker(app: Any, browser: TestClient) -> None:
-    _add(browser)
+    # A web account that is not Outlook on the web: its mail is never collected, so no checkbox.
+    _add(browser, preset="custom", url="https://webmail.example.org/", email="a@b.c")
     html = browser.get("/ui/accounts/picker").text
     assert "No accounts yet" not in html and "picker-web" in html
     assert 'name="account_id"' not in html
@@ -179,7 +180,7 @@ def test_t_web_04_web_page_slot_and_browser_card(app: Any, browser: TestClient) 
     assert link is not None
     assert 'href="https://outlook.office.com/mail/"' in link.group(0)
     assert 'target="_blank"' in link.group(0) and 'rel="noopener noreferrer"' in link.group(0)
-    assert "not part of the unified inbox" in html
+    assert "copies this account's inbox" in html and "read-only" in html
     assert "<script>x</script>" not in html and "&lt;script&gt;x&lt;/script&gt;" in html
     assert f'hx-post="/ui/web/{wid}/seen"' in html
     assert f"/ui/accounts/picker?web_open={wid}" in html
@@ -230,8 +231,9 @@ def test_t_web_06_never_synced(app: Any, browser: TestClient) -> None:
 
 
 def test_t_flt_01_web_accounts_are_not_a_mail_scope(app: Any, browser: TestClient) -> None:
+    """A web account whose mail is not collected (not Outlook on the web) is never a scope."""
     mail = _mail_account(app)
-    _add(browser)
+    _add(browser, preset="custom", url="https://webmail.example.org/", email="me@concordia.ca")
     wid = _web_id(app)
     assert [a["id"] for a in browser.get("/api/v1/accounts").json()] == [mail]
     counts = browser.get("/api/v1/accounts/unread-counts").json()
@@ -281,8 +283,8 @@ def test_t_web_07_notifications_and_badges(app: Any, browser: TestClient) -> Non
         "notify": True,
         "unread": 1,
     }
-    assert 'data-unread-for="' + str(wid) + '"\n              aria-label="new">1<' in (
-        browser.get("/ui/accounts/picker").text
+    assert re.search(
+        rf'data-unread-for="{wid}"\s+aria-label="new">1<', browser.get("/ui/accounts/picker").text
     )
     # Notifications off: still counted, not shown.
     app.state.mh.accounts.update(wid, notifications=False)

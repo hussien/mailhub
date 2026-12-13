@@ -9,7 +9,17 @@
     <span class="web-marker">web</span>
   </header>
   <p class="account-status web-status">Outlook on the web: <a href="/ui/web/{{ a.id }}">open in mailhub</a>
-    <span class="web-url">({{ a.web_url }})</span>. Not synced: not part of the unified inbox or search.</p>
+    <span class="web-url">({{ a.web_url }})</span>.
+    {% if a.web_collect and a.web_collect_supported %}Its inbox is copied read-only into the unified inbox while mailhub's desktop window is open.
+    {% else %}Not part of the unified inbox or search.{% endif %}</p>
+  {% if a.web_collect and a.web_collect_supported %}
+  <p class="web-collect-status" data-collect-status>
+    {% if a.state == 'error' and a.last_error %}<span class="banner error" role="alert">Collecting its mail: {{ a.last_error }}</span>
+    {% elif a.last_error %}<span class="banner warn" role="status">{{ a.last_error }}</span>
+    {% elif a.last_sync_at %}Last collected {{ a.last_sync_at.strftime("%d %b %H:%M UTC") }}.
+    {% else %}Not collected yet: open mailhub's desktop window and sign in to Outlook there.{% endif %}
+  </p>
+  {% endif %}
   {% if message %}<p class="banner ok" role="status">{{ message }}</p>{% endif %}
   {% if error %}<p class="banner error" role="alert">{{ error }}</p>{% endif %}
   <form class="account-settings" hx-post="/ui/accounts/{{ a.id }}/settings"
@@ -20,6 +30,18 @@
            {% if a.notifications %}checked{% endif %}> Desktop notifications from this site (desktop window)</label>
     <button type="submit" class="primary">Save</button>
   </form>
+  {% if a.web_collect_supported %}
+  <form class="account-collect" hx-post="/ui/accounts/{{ a.id }}/collect"
+        hx-target="closest .account-card" hx-swap="outerHTML">
+    <input type="hidden" name="collect" value="{{ '0' if a.web_collect else '1' }}">
+    {% if a.web_collect %}
+    <button type="submit" data-collect-toggle
+            hx-confirm="Stop copying {{ a.display_name }} mail into the unified inbox? The read-only copies are removed from mailhub (nothing changes in Outlook).">Stop copying its mail into the unified inbox</button>
+    {% else %}
+    <button type="submit" data-collect-toggle>Copy its inbox into the unified inbox (read-only)</button>
+    {% endif %}
+  </form>
+  {% endif %}
   <div class="account-actions">
     <button type="button" class="danger" @click="$refs.confirm.showModal()">Remove…</button>
   </div>

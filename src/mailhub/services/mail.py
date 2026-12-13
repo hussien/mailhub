@@ -21,7 +21,7 @@ from mailhub.domain.scope import AccountScope
 from mailhub.domain.tags import TagChip
 from mailhub.domain.threading import ThreadItem, normalize_subject, parse_ids, thread_of
 from mailhub.services.tags import tags_for
-from mailhub.storage.models import Account, Folder, Message, MessageBody, MessageTag
+from mailhub.storage.models import Account, AccountKind, Folder, Message, MessageBody, MessageTag
 from mailhub.storage.repos import IS_MAIL_ACCOUNT
 
 ROLES: tuple[str, ...] = ("inbox", "sent", "drafts", "archive", "trash", "junk")
@@ -78,6 +78,7 @@ class MessageRow:
     is_flagged: bool
     has_attachments: bool
     tags: tuple[TagChip, ...] = ()  # tags on this exact message row (TAG-2)
+    read_only: bool = False  # a copy of a web account's mail (Outlook on the web)
 
     @property
     def sender_name(self) -> str:
@@ -176,6 +177,7 @@ class MailService:
                 Folder.name,
                 Folder.role,
                 func.substr(MessageBody.text, 1, 600),
+                Account.kind,
             )
             .join(Folder, Folder.id == Message.folder_id)
             .join(Account, Account.id == Message.account_id)
@@ -209,6 +211,7 @@ class MailService:
             is_read=m.is_read,
             is_flagged=m.is_flagged,
             has_attachments=m.has_attachments,
+            read_only=r[7] is AccountKind.WEB,
         )
 
     def _with_tags(self, rows: list[MessageRow]) -> list[MessageRow]:
@@ -291,7 +294,13 @@ class MailService:
             if folder.role in roles:
                 roles[folder.role] += info.unread
         accounts = self.s.scalars(
-            select(Account).where(scope.apply(Account.id), IS_MAIL_ACCOUNT).order_by(Account.id)
+            select(Account)
+            .where(
+                scope.apply(Account.id),
+                # web accounts show once their read-only copies have a folder
+                or_(IS_MAIL_ACCOUNT, Account.id.in_(sorted(by_account))),
+            )
+            .order_by(Account.id)
         ).all()
         order = {r: i for i, r in enumerate(ROLES)}
 

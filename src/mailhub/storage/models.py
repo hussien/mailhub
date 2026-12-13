@@ -141,6 +141,8 @@ class Message(Base):
     is_flagged: Mapped[bool] = mapped_column(Boolean, default=False)
     has_attachments: Mapped[bool] = mapped_column(Boolean, default=False)
     body_fetched: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Web accounts only: the Outlook on the web item id that opens this copy in the site.
+    web_open_id: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("account_id", "folder_id", "remote_id", name="uq_message_remote"),

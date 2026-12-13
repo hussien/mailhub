@@ -63,3 +63,13 @@
 .msg-row.unread .from::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px;
   border-radius: 50%; background: var(--accent); vertical-align: middle; }
 .msg-row.unread .subject-text, .msg-row.unread .from { font-weight: 600; }
+
+/* Read-only copies of Outlook on the web mail: a grey row in every theme (a mix of the theme's
+   own text and background colours), still showing hover and selection. */
+.msg-row.read-only { --ro-bg: color-mix(in srgb, var(--fg) 8%, var(--bg)); background: var(--ro-bg); }
+.msg-row.read-only:hover:not([aria-selected="true"]) { background: color-mix(in srgb, var(--fg) 13%, var(--bg)); }
+.msg-row.read-only[aria-selected="true"] { background: var(--sel); }
+.msg-row .icon.read-only-mark { color: var(--muted); }
+#message-list .list-title .refresh { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
+#message-list .refresh-status { font-size: 12px; color: var(--muted); padding-top: 4px; }
+#message-list .refresh-status:empty { display: none; }

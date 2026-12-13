@@ -25,6 +25,7 @@ from mailhub.services.activity import ActivityLog, recipients_text
 from mailhub.storage import fts, send_audit
 from mailhub.storage.models import (
     Account,
+    AccountKind,
     Folder,
     Message,
     OperationStatus,
@@ -81,6 +82,24 @@ def _remote(msgs: Sequence[Message]) -> list[Message]:
     return [m for m in msgs if not m.remote_id.startswith(PENDING_PREFIX)]
 
 
+READ_ONLY_TEXT = (
+    "This is a read-only copy from Outlook on the web: change it in Outlook "
+    "(mailhub follows at the next collection)."
+)
+
+
+class ReadOnlyCopy(ValidationError):
+    """A change to a read-only copy of a web account's mail (only tags are mailhub's own)."""
+
+
+def refuse_read_only(s: Session, msgs: Sequence[Message]) -> None:
+    account_ids = {m.account_id for m in msgs}
+    if account_ids and s.scalar(
+        select(Account.id).where(Account.id.in_(account_ids), Account.kind == AccountKind.WEB)
+    ):
+        raise ReadOnlyCopy(READ_ONLY_TEXT)
+
+
 class TooLateToUndo(Conflict):
     """Undo after the message left the undo window and is being sent (or was sent)."""
 
@@ -122,6 +141,7 @@ class MailActions:
         self, s: Session, msgs: Sequence[Message], kind: str, *, only_changed: bool = False
     ) -> list[int]:
         field_name, value = _FIELD[kind]
+        refuse_read_only(s, msgs)
         groups: dict[tuple[int, int], list[Message]] = defaultdict(list)
         for m in msgs:
             if only_changed and getattr(m, field_name) == value:
@@ -167,6 +187,7 @@ class MailActions:
         return op_ids
 
     def _move_in(self, s: Session, msgs: Sequence[Message], target: Folder) -> list[int]:
+        refuse_read_only(s, msgs)
         groups: dict[int, list[Message]] = defaultdict(list)
         for m in msgs:
             if m.account_id != target.account_id:
@@ -232,6 +253,7 @@ class MailActions:
 
     def _delete_in(self, s: Session, msgs: Sequence[Message], account_id: int) -> list[int]:
         """Move to Trash; mail already in Trash is deleted for good."""
+        refuse_read_only(s, msgs)
         trash = self._role_folder(s, account_id, "trash")
         if trash is None:
             raise ValidationError("this account has no Trash folder")
@@ -287,6 +309,7 @@ class MailActions:
                 result.accounts.append(outcome)
                 try:
                     with s.begin_nested():
+                        refuse_read_only(s, msgs)
                         if action == "archive":
                             target = self._role_folder(s, account_id, "archive")
                             if target is None:

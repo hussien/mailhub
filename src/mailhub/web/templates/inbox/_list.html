@@ -8,8 +8,12 @@
   <header class="list-header">
     <div class="list-title">
       <h2>{{ title }}</h2>
+      <button type="button" class="refresh" hx-post="/ui/inbox/refresh" hx-target="next .refresh-status"
+              hx-swap="innerHTML" title="Check all selected accounts for new mail now"
+              aria-label="Refresh: check for new mail"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg> Refresh</button>
       <button type="button" class="primary new-message" hx-get="/ui/compose/new" hx-target="#reader">New message</button>
     </div>
+    <div class="refresh-status muted small" role="status" aria-live="polite"></div>
     <div class="list-filters" role="group" aria-label="Filters">
       {% for key, label, on in filter_links %}
       <button type="button" class="chip" aria-pressed="{{ 'true' if on else 'false' }}"

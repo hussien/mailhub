@@ -10,6 +10,7 @@
 {# The desktop window lays the site's own browser view exactly over this slot (it spans the
    message list and reading pane columns). In a normal browser the card below is shown. #}
 <section id="web-account" class="web-slot" data-web-account="{{ w.id }}" data-web-url="{{ w.url }}"
+         {% if open_url %}data-web-open-url="{{ open_url }}"{% endif %}
          aria-label="{{ site }}: {{ w.name }}">
   <span hidden hx-post="/ui/web/{{ w.id }}/seen" hx-trigger="load" hx-swap="none"></span>
   <div class="web-fallback" data-web-fallback>
@@ -22,11 +23,18 @@
     <p>{{ site }} for <strong>{{ w.name }}</strong> opens inside mailhub's desktop window:
       the site does not allow other pages to show it in a frame.</p>
     <p>Start mailhub with <code>uv run mailhub --window</code>, or open it in a new tab.</p>
-    <p><a class="button primary" data-web-open href="{{ w.url }}" target="_blank"
+    <p><a class="button primary" data-web-open href="{{ open_url or w.url }}" target="_blank"
           rel="noopener noreferrer">Open {{ site }} in a new tab</a></p>
-    <p class="muted small">Web accounts are not part of the unified inbox, search or the account
-      selection: their mail stays on the site. mailhub never sees the site's password; the site
-      signs in inside its own browser profile.</p>
+    {% if health.enabled and health.supported %}
+    <p class="muted small">While mailhub's desktop window is open, it copies this account's inbox
+      into the unified inbox as read-only messages (grey rows). Replying, moving and deleting
+      stay in Outlook. mailhub never sees the site's password; the site signs in inside its own
+      browser profile.</p>
+    {% else %}
+    <p class="muted small">This account's mail stays on the site: it is not part of the unified
+      inbox or search. mailhub never sees the site's password; the site signs in inside its own
+      browser profile.</p>
+    {% endif %}
   </div>
   <p class="web-desktop-loading muted" aria-hidden="true">Opening {{ site }}…</p>
 </section>

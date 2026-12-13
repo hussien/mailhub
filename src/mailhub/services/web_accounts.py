@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from mailhub.clock import Clock
 from mailhub.domain.errors import NotFound, ValidationError
 from mailhub.domain.web_accounts import WEB_PRESETS, is_outlook_url, validate_web_url
+from mailhub.domain.web_mail import COLLECT_KEY, collect_base
 from mailhub.events import EventBus
 from mailhub.services.accounts import COLOR_RE, MAX_NAME, AccountService
 from mailhub.storage.models import Account, AccountKind, AccountState
@@ -119,7 +120,14 @@ class WebAccountService:
                     email=email,
                     display_name=name or email,
                     color=(color or self._accounts.suggested_color()).lower(),
-                    config={"web_url": web_url, "provider": provider},
+                    config={
+                        "web_url": web_url,
+                        "provider": provider,
+                        COLLECT_KEY: collect_base(
+                            web_url, allow_loopback_http=self.allow_loopback_http
+                        )
+                        is not None,
+                    },
                     secret_ref="",  # nothing is stored: the site signs in in its own profile
                     state=AccountState.IDLE,
                     created_at=self._clock.now(),

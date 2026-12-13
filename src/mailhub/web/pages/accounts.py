@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from mailhub.domain.errors import MailhubError, NotFound, ValidationError
 from mailhub.domain.scope import AccountScope
 from mailhub.domain.web_accounts import WEB_PRESETS
+from mailhub.domain.web_mail import collects
 from mailhub.providers.imap_smtp.config import ImapSmtpConfig
 from mailhub.services.accounts import AccountService, AccountView
 from mailhub.storage.repos import (
@@ -110,7 +111,9 @@ def _picker_context(
     if narrowed:  # persist the narrowed selection so the notice shows once
         settings.set_active_scope(scope)
         notice = notice or NARROWED_NOTICE
-    all_ids = {a.id for a in accounts}
+    web_accounts = AccountRepo(db).web()
+    collecting = {w.id for w in web_accounts if collects(dict(w.config))}
+    all_ids = {a.id for a in accounts} | collecting
     selected = all_ids if scope.ids is None else set(scope.ids)
     summary = AccountRepo(db).inbox_summary(AccountScope.all())
     groups = [
@@ -126,8 +129,9 @@ def _picker_context(
         "notice": notice,
         "notices": NoticeRepo(db).unread(PICKER_NOTICE_KINDS),
         "state_labels": STATE_LABELS,
-        "web_accounts": AccountRepo(db).web(),
-        "web_unread": {w.id: request.app.state.mh.web.badge(w.id) for w in AccountRepo(db).web()},
+        "web_accounts": web_accounts,
+        "web_collecting": collecting,
+        "web_unread": {w.id: request.app.state.mh.web.badge(w.id) for w in web_accounts},
         "web_open": web_open,
     }
 
