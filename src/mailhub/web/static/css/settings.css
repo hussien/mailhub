@@ -54,9 +54,6 @@ button.link { border: none; background: none; color: var(--accent); text-decorat
 
 /* About page */
 .about-page { max-width: 44rem; padding: 2rem 1.5rem; line-height: 1.55; }
-/* The logo is drawn for a light background: keep it on a white card in dark themes too. */
-.about-logo { width: min(100%, 24rem); height: auto; display: block; margin-bottom: 1rem;
-  box-sizing: border-box; padding: 0.75rem 1rem; background: #fff; border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); }
+.about-logo { width: 10rem; height: 10rem; display: block; margin-bottom: 1rem; }
 .about-version { margin: 0 0 1rem; font-weight: 600; }
 .about-lead { font-size: 1.15em; }

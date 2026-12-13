@@ -21,12 +21,19 @@ MISSING_QT = (
 
 
 def app_icon() -> QIcon:
-    """mailhub's icon (the same picture as the web favicon) for its windows and the taskbar."""
+    """mailhub's icon for its windows and the taskbar: the envelope M (the favicon) at small
+    sizes, the two-line MailHub logo from 48 px up."""
+    from PySide6.QtCore import QSize
     from PySide6.QtGui import QIcon
 
     from mailhub.web.templating import STATIC_DIR
 
-    return QIcon(str(STATIC_DIR / "img" / "icon.svg"))
+    icon = QIcon()
+    for size in (16, 24, 32):
+        icon.addFile(str(STATIC_DIR / "img" / "icon.svg"), QSize(size, size))
+    for size in (48, 64, 128, 256, 512):
+        icon.addFile(str(STATIC_DIR / "img" / "logo.svg"), QSize(size, size))
+    return icon
 
 
 def run_window(settings: Settings, *, open_path: str = "/") -> int:
