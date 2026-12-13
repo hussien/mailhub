@@ -1,0 +1,12 @@
+{% macro when(t) %}<time datetime="{{ t.isoformat() }}">{{ t.strftime('%Y-%m-%d %H:%M:%S') }} UTC</time>{% endmacro %}
+<div class="account-status" id="status-{{ a.id }}" data-state="{{ a.state }}"
+     hx-get="/ui/accounts/{{ a.id }}/status" hx-swap="outerHTML"
+     hx-trigger="sse:sync.status[JSON.parse(detail.data).account_id == {{ a.id }}]">
+  <span class="state-badge state-{{ a.state }}">{{ state_labels.get(a.state, a.state) }}</span>
+  <span class="last-sync">Last sync: {% if a.last_sync_at %}{{ when(a.last_sync_at) }}{% else %}never{% endif %}</span>
+  <span class="pending">{{ a.pending_operations }} pending in outbox</span>
+  {% if a.last_error %}
+  <p class="last-error" role="status">Last error: <span class="error-text">{{ a.last_error }}</span>
+    {% if a.last_error_at %}at {{ when(a.last_error_at) }}{% endif %}</p>
+  {% endif %}
+</div>

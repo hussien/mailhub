@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import contextlib
+import html
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -24,9 +28,114 @@ from mailhub.storage.models import (
     OperationStatus,
     PendingOperation,
 )
+from mailhub.storage.repos import AccountGroupRepo, NoticeRepo, SettingsRepo
 from mailhub.sync.engine import SyncEngine
 
 ConnectionTester = Callable[[ImapSmtpConfig, str], Awaitable[None]]
+
+COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+MAX_NAME = 200
+MAX_SIGNATURE = 64_000  # characters, after sanitizing
+
+# Signature allow-list: simple formatting and links. Everything else is dropped; the text of
+# dropped elements is kept, except for elements whose content is never shown (script, style).
+_ALLOWED_TAGS = frozenset(
+    {"a", "b", "strong", "i", "em", "u", "br", "p", "div", "span", "ul", "ol", "li", "small"}
+)
+_VOID_TAGS = frozenset({"br"})
+_DROP_CONTENT = frozenset(
+    {"script", "style", "iframe", "object", "embed", "template", "noscript", "title", "head"}
+)
+_SAFE_SCHEMES = frozenset({"http", "https", "mailto"})
+
+
+class _SignatureSanitizer(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.out: list[str] = []
+        self.open: list[str] = []
+        self.skip = 0  # depth inside a dropped-content element
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _DROP_CONTENT:
+            self.skip += 1
+            return
+        if self.skip or tag not in _ALLOWED_TAGS:
+            return
+        rendered = ""
+        if tag == "a":
+            href = next((v for k, v in attrs if k == "href" and v), None)
+            if href is not None and _safe_href(href):
+                rendered = f' href="{html.escape(href.strip(), quote=True)}" rel="noopener"'
+        if tag in _VOID_TAGS:
+            self.out.append(f"<{tag}>")
+            return
+        self.out.append(f"<{tag}{rendered}>")
+        self.open.append(tag)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _VOID_TAGS and not self.skip:
+            self.out.append(f"<{tag}>")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _DROP_CONTENT:
+            self.skip = max(0, self.skip - 1)
+            return
+        if self.skip or tag not in self.open:
+            return
+        while self.open:  # close anything left open inside it, keeping the output balanced
+            t = self.open.pop()
+            self.out.append(f"</{t}>")
+            if t == tag:
+                break
+
+    def handle_data(self, data: str) -> None:
+        if not self.skip:
+            self.out.append(html.escape(data, quote=False))
+
+    def result(self) -> str:
+        self.close()
+        return "".join(self.out) + "".join(f"</{t}>" for t in reversed(self.open))
+
+
+def _safe_href(href: str) -> bool:
+    cleaned = "".join(ch for ch in href if ch.isprintable() and not ch.isspace())
+    return urlsplit(cleaned).scheme.lower() in _SAFE_SCHEMES
+
+
+def sanitize_signature(raw: str) -> str:
+    """Reduce a signature to a small safe HTML subset: no scripts, handlers, styles or images.
+
+    Plain text passes through (escaped); line breaks are kept as typed.
+    """
+    parser = _SignatureSanitizer()
+    parser.feed(raw.replace("\r\n", "\n"))
+    return parser.result().strip()
+
+
+@dataclass(frozen=True)
+class AccountView:
+    """Everything the accounts page shows about one account."""
+
+    id: int
+    email: str
+    display_name: str
+    color: str
+    signature_html: str
+    notifications: bool
+    state: str
+    last_error: str | None
+    last_error_at: datetime | None
+    last_sync_at: datetime | None
+    pending_operations: int
+
+
+@dataclass(frozen=True)
+class RemovalResult:
+    email: str
+    in_scope: bool
+    groups: list[str]
+    deleted_groups: list[str]
 
 
 @dataclass(frozen=True)
@@ -113,14 +222,22 @@ class AccountService:
         signature_html: str | None = None,
         notifications: bool | None = None,
     ) -> None:
+        """Change display settings. The signature is sanitized before it is stored."""
+        if display_name is not None and len(display_name.strip()) > MAX_NAME:
+            raise ValidationError(f"the name can have at most {MAX_NAME} characters")
+        if color is not None and not COLOR_RE.match(color):
+            raise ValidationError("the color must look like #1a2b3c")
+        clean_sig = None if signature_html is None else sanitize_signature(signature_html)
+        if clean_sig is not None and len(clean_sig) > MAX_SIGNATURE:
+            raise ValidationError(f"the signature can have at most {MAX_SIGNATURE} characters")
         with self._sessions() as s, s.begin():
             a = self._get(s, account_id)
             if display_name is not None:
                 a.display_name = display_name.strip() or a.email
             if color is not None:
-                a.color = color
-            if signature_html is not None:
-                a.signature_html = signature_html
+                a.color = color.lower()
+            if clean_sig is not None:
+                a.signature_html = clean_sig
             if notifications is not None:
                 a.notifications = notifications
 
@@ -155,17 +272,56 @@ class AccountService:
         if start_sync:
             self._engine.start(account_id)
 
-    async def remove(self, account_id: int) -> None:
-        """Stop sync, then delete all local data and stored secrets (T-ACC-06, T-ACC-07)."""
+    async def remove(self, account_id: int) -> RemovalResult:
+        """Stop sync, then delete all local data and stored secrets (T-ACC-06, T-ACC-07).
+
+        The account also leaves the active selection and saved groups in the same transaction
+        (groups left empty are deleted), and a notice says what changed (FLT-1, T-FLT-04).
+        """
         await self._engine.stop(account_id)
         with self._sessions() as s, s.begin():
             a = self._get(s, account_id)
-            ref = a.secret_ref
+            ref, email, name = a.secret_ref, a.email, a.display_name or a.email
+            groups_repo = AccountGroupRepo(s)
+            groups = [g.name for g in groups_repo.containing(account_id)]
             fts.delete_for_account(s, account_id)
             s.execute(delete(Account).where(Account.id == account_id))
+            s.flush()
+            deleted_groups = groups_repo.delete_empty()
+            in_scope = SettingsRepo(s).drop_from_scope([account_id])
+            result = RemovalResult(email, in_scope, groups, deleted_groups)
+            NoticeRepo(s).add("account.removed", _removal_notice(name, result), self._clock.now())
         with contextlib.suppress(Exception):
             self._secrets.delete(ref)
         self._bus.publish("account.removed", account_id=account_id)
+        return result
+
+    def overview(self) -> list[AccountView]:
+        with self._sessions() as s:
+            rows = s.execute(
+                select(PendingOperation.account_id, func.count(PendingOperation.id))
+                .where(
+                    PendingOperation.status.in_([OperationStatus.QUEUED, OperationStatus.IN_FLIGHT])
+                )
+                .group_by(PendingOperation.account_id)
+            ).all()
+            pending = {int(aid): int(n) for aid, n in rows}
+            return [
+                AccountView(
+                    a.id,
+                    a.email,
+                    a.display_name or a.email,
+                    a.color,
+                    a.signature_html,
+                    a.notifications,
+                    a.state.value,
+                    a.last_error,
+                    a.last_error_at,
+                    a.last_sync_at,
+                    int(pending.get(a.id, 0)),
+                )
+                for a in s.scalars(select(Account).order_by(Account.id)).all()
+            ]
 
     def status(self, account_id: int) -> AccountStatus:
         with self._sessions() as s:
@@ -183,3 +339,15 @@ class AccountService:
             return AccountStatus(
                 a.id, a.email, a.state.value, a.last_error, a.last_error_at, a.last_sync_at, pending
             )
+
+
+def _removal_notice(name: str, r: RemovalResult) -> str:
+    parts = [f"{name} was removed and its mail deleted from this computer."]
+    if r.in_scope:
+        parts.append("It was dropped from your account selection.")
+    kept = [g for g in r.groups if g not in r.deleted_groups]
+    if kept:
+        parts.append(f"It was taken out of the group(s): {', '.join(kept)}.")
+    if r.deleted_groups:
+        parts.append(f"Group(s) left empty were deleted: {', '.join(r.deleted_groups)}.")
+    return " ".join(parts)

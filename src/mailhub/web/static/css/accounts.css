@@ -1,1 +1,57 @@
-/* accounts feature styles */
+/* accounts feature styles: account picker, saved groups, accounts settings page */
+[x-cloak] { display: none !important; }
+.picker { display: flex; flex-direction: column; gap: 8px; }
+.picker-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.picker-title { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0; }
+.picker-all.active, .group-chip.active { background: var(--sel); border-color: var(--accent); }
+.picker-list { list-style: none; margin: 0; padding: 0; }
+.picker-list label { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: var(--radius); cursor: pointer; }
+.picker-list label:hover { background: var(--sel); }
+.picker-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-state { color: #cf222e; font-weight: 700; }
+.unread { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.unread:not(:empty) { color: var(--fg); font-weight: 600; }
+.picker-hint { color: #cf222e; margin: 4px 0 0; font-size: 12px; }
+.picker-notice { border-radius: var(--radius); font-size: 12px; display: flex; gap: 6px; align-items: flex-start; }
+.picker-notice span { flex: 1; }
+.picker-groups { display: flex; flex-wrap: wrap; gap: 4px; }
+.group-chip { border-radius: 999px; padding: 2px 10px; }
+.group-save { display: flex; gap: 4px; }
+.group-save input, .group-edit input { flex: 1; min-width: 0; font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: inherit; }
+.group-manage summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.group-edit { display: flex; gap: 4px; margin-top: 4px; }
+.picker-foot { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+button.link { border: 0; padding: 0; color: var(--accent); text-decoration: underline; background: none; text-align: left; }
+button.danger { color: #cf222e; border-color: #cf222e; }
+.banner.ok { background: var(--sel); }
+
+.accounts-page { grid-column: 1 / -1; overflow: auto; padding: 16px 24px; max-width: 960px; }
+.accounts-head { display: flex; align-items: baseline; justify-content: space-between; }
+.account-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; margin: 12px 0; }
+.account-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.account-name { font-size: 16px; margin: 0; }
+.account-email { color: var(--muted); }
+.account-status { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin: 8px 0; font-size: 13px; color: var(--muted); }
+.last-error { flex-basis: 100%; margin: 0; color: #cf222e; }
+.state-badge { border-radius: 999px; padding: 1px 8px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); color: var(--fg); }
+.state-badge.state-syncing { background: var(--sel); }
+.state-badge.state-idle { background: #dafbe1; color: #1a7f37; }
+.state-badge.state-paused { background: var(--warn-bg); }
+.state-badge.state-needs_reauth, .state-badge.state-error { background: var(--err-bg); color: #cf222e; }
+.account-settings { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; align-items: end; }
+.account-settings label { display: flex; flex-direction: column; gap: 2px; }
+.account-settings label.wide, .account-settings .help { grid-column: 1 / -1; }
+.account-settings label.check { flex-direction: row; align-items: center; gap: 6px; }
+.account-settings input:not([type=checkbox]):not([type=color]), .account-settings textarea,
+.add-account input:not([type=color]), .add-account select { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: transparent; color: inherit; }
+.account-settings textarea { font-family: ui-monospace, monospace; resize: vertical; }
+.help { color: var(--muted); }
+.account-actions { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; margin-top: 10px; }
+.reauth form { display: flex; gap: 6px; align-items: end; margin-top: 4px; }
+.remove-dialog { max-width: 480px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--fg); }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.add-account { border-top: 1px solid var(--line); margin-top: 24px; padding-top: 8px; }
+.add-account form { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; }
+.add-account label { display: flex; flex-direction: column; gap: 2px; }
+.add-account fieldset { border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; gap: 6px; }
+.add-account button[type=submit] { justify-self: start; align-self: end; }

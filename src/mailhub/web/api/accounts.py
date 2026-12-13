@@ -1,4 +1,4 @@
-"""Account, account-group and active-scope endpoints (Sprint 0 subset)."""
+"""Account, account-group, unread-count and active-scope endpoints."""
 
 from __future__ import annotations
 
@@ -29,6 +29,11 @@ class AccountOut(BaseModel):
 class GroupIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     account_ids: list[int]
+
+
+class GroupPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    account_ids: list[int] | None = None
 
 
 class GroupOut(BaseModel):
@@ -76,6 +81,31 @@ def create_group(body: GroupIn, db: DbSession) -> GroupOut:
     return GroupOut(id=g.id, name=g.name, account_ids=sorted(set(body.account_ids)))
 
 
+@router.patch("/account-groups/{group_id}")
+def update_group(group_id: int, body: GroupPatch, db: DbSession) -> GroupOut:
+    g, ids = AccountGroupRepo(db).update(group_id, name=body.name, account_ids=body.account_ids)
+    return GroupOut(id=g.id, name=g.name, account_ids=ids)
+
+
+@router.delete("/account-groups/{group_id}", status_code=204)
+def delete_group(group_id: int, db: DbSession) -> None:
+    AccountGroupRepo(db).delete(group_id)
+
+
+class UnreadOut(BaseModel):
+    account_id: int
+    unread: int
+
+
+@router.get("/accounts/unread-counts")
+def unread_counts(db: DbSession, scope: Scope) -> list[UnreadOut]:
+    """Unread inbox messages per account in ``accounts=`` (default: all)."""
+    return [
+        UnreadOut(account_id=aid, unread=s.unread)
+        for aid, s in sorted(AccountRepo(db).inbox_summary(scope).items())
+    ]
+
+
 @router.get("/scope")
 def get_scope(db: DbSession) -> ScopeOut:
     scope, narrowed = SettingsRepo(db).active_scope()
@@ -109,6 +139,13 @@ class ImapAccountIn(BaseModel):
     smtp_security: Literal["ssl", "starttls", "none"] = "ssl"
 
 
+class AccountPatch(BaseModel):
+    display_name: str | None = Field(default=None, max_length=200)
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    signature_html: str | None = Field(default=None, max_length=200_000)
+    notifications: bool | None = None
+
+
 class ReauthIn(BaseModel):
     password: str = Field(min_length=1)
 
@@ -140,6 +177,18 @@ async def add_imap(body: ImapAccountIn, request: Request) -> dict[str, int]:
         cfg, body.password, display_name=body.display_name, color=body.color
     )
     return {"id": account_id}
+
+
+@router.patch("/accounts/{account_id}", status_code=204)
+def update_account(account_id: int, body: AccountPatch, request: Request) -> None:
+    """Edit name, color, signature (sanitized) and notifications (T-ACC-03, MAIL-6)."""
+    request.app.state.mh.accounts.update(
+        account_id,
+        display_name=body.display_name,
+        color=body.color,
+        signature_html=body.signature_html,
+        notifications=body.notifications,
+    )
 
 
 @router.post("/accounts/{account_id}/pause", status_code=204)

@@ -1,0 +1,41 @@
+<section id="add-account" class="add-account" aria-labelledby="add-title"
+         x-data="{ presets: {{ presets | tojson | forceescape }},
+                   apply(key) { const p = this.presets[key] || {};
+                     for (const f of ['imap_host','imap_port','imap_security','smtp_host','smtp_port','smtp_security']) {
+                       if (p[f] !== undefined) this.$refs.form.elements[f].value = p[f];
+                     } } }">
+  <h2 id="add-title">Add an account</h2>
+  {% if error %}<p class="banner error add-error" role="alert">Could not add the account: {{ error }}</p>{% endif %}
+  {% if added %}<p class="banner ok" role="status">Added {{ added }}. The first sync is running.</p>{% endif %}
+  <form x-ref="form" hx-post="/ui/accounts/add" hx-target="#add-account" hx-swap="outerHTML"
+        hx-disabled-elt="find button[type=submit]">
+    <label>Provider
+      <select name="preset" @change="apply($event.target.value)">
+        {% for key, p in presets.items() %}
+        <option value="{{ key }}"{% if form.get('preset', 'custom') == key %} selected{% endif %}>{{ p.label }}</option>
+        {% endfor %}
+      </select></label>
+    <label>Email <input name="email" type="email" required value="{{ form.get('email', '') }}"></label>
+    <label>User name <input name="username" value="{{ form.get('username', '') }}" placeholder="usually the email address"></label>
+    <label>Password <input name="password" type="password" required autocomplete="new-password"></label>
+    <label>Display name <input name="display_name" value="{{ form.get('display_name', '') }}"></label>
+    <label>Color <input name="color" type="color" value="{{ form.get('color', '#3b82f6') }}"></label>
+    <fieldset>
+      <legend>Incoming (IMAP)</legend>
+      <label>Server <input name="imap_host" required value="{{ form.get('imap_host', '') }}"></label>
+      <label>Port <input name="imap_port" type="number" min="1" max="65535" required value="{{ form.get('imap_port', '993') }}"></label>
+      <label>Security <select name="imap_security">
+        {% for s in security %}<option value="{{ s }}"{% if form.get('imap_security', 'ssl') == s %} selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select></label>
+    </fieldset>
+    <fieldset>
+      <legend>Outgoing (SMTP)</legend>
+      <label>Server <input name="smtp_host" required value="{{ form.get('smtp_host', '') }}"></label>
+      <label>Port <input name="smtp_port" type="number" min="1" max="65535" required value="{{ form.get('smtp_port', '465') }}"></label>
+      <label>Security <select name="smtp_security">
+        {% for s in security %}<option value="{{ s }}"{% if form.get('smtp_security', 'ssl') == s %} selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select></label>
+    </fieldset>
+    <button type="submit" class="primary">Test connection and add</button>
+  </form>
+</section>

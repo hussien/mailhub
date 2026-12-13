@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import builtins
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from mailhub.domain.errors import ValidationError
+from mailhub.domain.errors import NotFound, ValidationError
 from mailhub.domain.scope import AccountScope
-from mailhub.storage.models import Account, AccountGroup, AccountGroupMember, Setting
+from mailhub.storage.models import (
+    Account,
+    AccountGroup,
+    AccountGroupMember,
+    Folder,
+    Message,
+    Notification,
+    Setting,
+)
 
 ACTIVE_SCOPE_KEY = "active_scope"
 
@@ -24,6 +35,53 @@ class AccountRepo:
 
     def ids(self) -> set[int]:
         return set(self.s.scalars(select(Account.id)).all())
+
+    def get(self, account_id: int) -> Account:
+        a = self.s.get(Account, account_id)
+        if a is None:
+            raise NotFound(f"account {account_id} not found")
+        return a
+
+    def inbox_summary(self, scope: AccountScope) -> dict[int, InboxSummary]:
+        """Unread count and newest message of each account's inbox(es), within ``scope``.
+
+        Accounts without an inbox yet (first sync still running) get a zero summary.
+        """
+        out = {a.id: InboxSummary(a.id, 0, 0, "", "", None) for a in self.list(scope)}
+        inbox = (Folder.role == "inbox") & Folder.gone.is_(False)
+        unread_rows = self.s.execute(
+            select(Message.account_id, func.count(Message.id))
+            .join(Folder, Folder.id == Message.folder_id)
+            .where(scope.apply(Message.account_id), inbox, Message.is_read.is_(False))
+            .group_by(Message.account_id)
+        ).all()
+        newest_ids = (
+            select(func.max(Message.id).label("mid"))
+            .join(Folder, Folder.id == Message.folder_id)
+            .where(scope.apply(Message.account_id), inbox)
+            .group_by(Message.account_id)
+            .subquery()
+        )
+        newest = self.s.scalars(select(Message).where(Message.id.in_(select(newest_ids.c.mid))))
+        for aid, count in unread_rows:
+            if aid in out:
+                out[aid].unread = int(count)
+        for m in newest:
+            if m.account_id in out:
+                summary = out[m.account_id]
+                summary.newest_id, summary.newest_subject = m.id, m.subject
+                summary.newest_from, summary.newest_date = m.from_addr, m.date
+        return out
+
+
+@dataclass
+class InboxSummary:
+    account_id: int
+    unread: int
+    newest_id: int
+    newest_subject: str
+    newest_from: str
+    newest_date: datetime | None
 
 
 class AccountGroupRepo:
@@ -58,8 +116,70 @@ class AccountGroupRepo:
             out.append((g, sorted(ids)))
         return out
 
+    def get(self, group_id: int) -> tuple[AccountGroup, builtins.list[int]]:
+        g = self.s.get(AccountGroup, group_id)
+        if g is None:
+            raise NotFound(f"group {group_id} not found")
+        return g, self.members(group_id)
+
+    def members(self, group_id: int) -> builtins.list[int]:
+        ids = self.s.scalars(
+            select(AccountGroupMember.account_id).where(AccountGroupMember.group_id == group_id)
+        ).all()
+        return sorted(ids)
+
+    def update(
+        self, group_id: int, *, name: str | None = None, account_ids: Sequence[int] | None = None
+    ) -> tuple[AccountGroup, builtins.list[int]]:
+        """Rename a group and/or replace its members. Same rules as ``create``."""
+        g, _ = self.get(group_id)
+        if name is not None:
+            name = name.strip()
+            if not name:
+                raise ValidationError("group name is required")
+            clash = self.s.scalar(
+                select(AccountGroup).where(AccountGroup.name == name, AccountGroup.id != g.id)
+            )
+            if clash is not None:
+                raise ValidationError(f"a group named {name!r} already exists")
+            g.name = name
+        if account_ids is not None:
+            scope = AccountScope.from_iterable(account_ids)  # rejects an empty group
+            missing = (scope.ids or frozenset()) - AccountRepo(self.s).ids()
+            if missing:
+                raise ValidationError(f"unknown accounts: {sorted(missing)}")
+            self.s.execute(delete(AccountGroupMember).where(AccountGroupMember.group_id == g.id))
+            for aid in sorted(scope.ids or ()):
+                self.s.add(AccountGroupMember(group_id=g.id, account_id=aid))
+        self.s.flush()
+        return g, self.members(g.id)
+
     def delete(self, group_id: int) -> None:
+        self.get(group_id)
         self.s.execute(delete(AccountGroup).where(AccountGroup.id == group_id))
+
+    def containing(self, account_id: int) -> builtins.list[AccountGroup]:
+        stmt = (
+            select(AccountGroup)
+            .join(AccountGroupMember, AccountGroupMember.group_id == AccountGroup.id)
+            .where(AccountGroupMember.account_id == account_id)
+            .order_by(AccountGroup.name)
+        )
+        return list(self.s.scalars(stmt).all())
+
+    def delete_empty(self) -> builtins.list[str]:
+        """Delete groups left without members (their last account was removed). Returns names."""
+        empty = self.s.scalars(
+            select(AccountGroup).where(
+                ~select(AccountGroupMember.group_id)
+                .where(AccountGroupMember.group_id == AccountGroup.id)
+                .exists()
+            )
+        ).all()
+        names = [g.name for g in empty]
+        for g in empty:
+            self.s.delete(g)
+        return names
 
 
 class SettingsRepo:
@@ -88,3 +208,50 @@ class SettingsRepo:
 
     def set_active_scope(self, scope: AccountScope) -> None:
         self.put(ACTIVE_SCOPE_KEY, None if scope.ids is None else sorted(scope.ids))
+
+    def saved_scope_ids(self) -> frozenset[int] | None:
+        """The stored selection as is (not narrowed); None means All."""
+        raw = self.get(ACTIVE_SCOPE_KEY)
+        if not isinstance(raw, list) or not raw:
+            return None
+        return frozenset(int(i) for i in raw)
+
+    def drop_from_scope(self, account_ids: Iterable[int]) -> bool:
+        """Remove accounts from the saved selection (falls back to All if none remain).
+
+        Returns True if the selection named any of them.
+        """
+        saved = self.saved_scope_ids()
+        gone = frozenset(account_ids)
+        if saved is None or not (saved & gone):
+            return False
+        kept = saved - gone
+        self.set_active_scope(AccountScope(kept) if kept else AccountScope.all())
+        return True
+
+
+SCOPE_NOTICE_KINDS = ("account.removed", "scope.narrowed")
+
+
+class NoticeRepo:
+    """User-visible notices kept in the ``notification`` table (not tied to an account)."""
+
+    def __init__(self, session: Session) -> None:
+        self.s = session
+
+    def add(self, kind: str, message: str, now: datetime, account_id: int | None = None) -> None:
+        self.s.add(Notification(account_id=account_id, kind=kind, message=message, created_at=now))
+
+    def unread(self, kinds: Sequence[str]) -> list[Notification]:
+        stmt = (
+            select(Notification)
+            .where(Notification.kind.in_(kinds), Notification.read.is_(False))
+            .order_by(Notification.id)
+        )
+        return list(self.s.scalars(stmt).all())
+
+    def dismiss(self, notice_id: int) -> None:
+        n = self.s.get(Notification, notice_id)
+        if n is None:
+            raise NotFound(f"notice {notice_id} not found")
+        n.read = True
