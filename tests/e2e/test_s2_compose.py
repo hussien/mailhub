@@ -100,7 +100,9 @@ def test_t_out_04_double_click_and_retry_send_once(
         }""",
         draft_id,
     )
-    assert retry[0] == 200 and "queued for sending" in retry[1]
+    # Same answer as the first send: still queued, or already sent if the outbox was quick.
+    assert retry[0] == 200
+    assert "queued for sending" in retry[1] or "Message sent from" in retry[1]
     api = page.request.post(f"{live_app.base_url}/api/v1/drafts/{draft_id}/send", headers=BEARER)
     assert api.status == 200
 
