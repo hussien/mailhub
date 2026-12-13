@@ -1,5 +1,6 @@
 {# Reading pane partial, swapped into #reader. Mail content is autoescaped here; the HTML body
    is shown only through the sanitizer, inside the sandboxed frame (see web/pages/reader.py). #}
+{% from "tags/_chips.html" import chips %}
 <article class="reader" data-message-id="{{ v.message_id }}" aria-labelledby="reader-subject">
   <header class="reader-header">
     <div class="reader-account">
@@ -13,6 +14,7 @@
       {% if v.cc_addrs %}<dt>Cc</dt><dd dir="auto">{{ v.cc_addrs }}</dd>{% endif %}
       <dt>Date</dt><dd><time datetime="{{ v.date.isoformat() }}">{{ v.date.strftime("%a %d %b %Y %H:%M UTC") }}</time></dd>
     </dl>
+    <div class="reader-tags tags" aria-label="Tags on this message">{{ chips(tags_own) }}</div>
     <div class="reader-actions" role="toolbar" aria-label="Message actions">
       <button type="button" hx-get="/ui/compose/{{ v.message_id }}?mode=reply" hx-target="#reader">Reply</button>
       <button type="button" hx-get="/ui/compose/{{ v.message_id }}?mode=reply_all" hx-target="#reader">Reply all</button>
@@ -26,12 +28,14 @@
       {% if v.can_archive %}
       <button type="button" class="reader-archive" hx-post="/ui/reader/{{ v.message_id }}/archive" hx-target="#reader">Archive</button>
       {% endif %}
+      {% include "tags/_reader_menu.html" %}
     </div>
   </header>
 
   {% if v.thread %}
   <nav class="reader-thread" aria-label="Conversation">
     <h3>Conversation ({{ v.thread | length }})</h3>
+    {% if tags_aggregate %}<div class="thread-tags tags" aria-label="Tags in this conversation">{{ chips(tags_aggregate, aggregate=True) }}</div>{% endif %}
     <ol>
       {% for t in v.thread %}
       <li{% if t.current %} aria-current="true"{% endif %}>
@@ -41,6 +45,7 @@
         <a href="/ui/reader/{{ t.id }}" hx-get="/ui/reader/{{ t.id }}" hx-target="#reader" class="thread-from{% if not t.is_read %} unread{% endif %}" dir="auto">{{ t.from_addr }}</a>
         {% endif %}
         <time datetime="{{ t.date.isoformat() }}">{{ t.date.strftime("%d %b %H:%M") }}</time>
+        <span class="tags" data-thread-message="{{ t.id }}">{{ chips(tags_by_message.get(t.id, [])) }}</span>
       </li>
       {% endfor %}
     </ol>

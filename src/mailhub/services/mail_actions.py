@@ -18,6 +18,7 @@ from mailhub.domain.compose import Draft, build_message, recipients
 from mailhub.domain.errors import NotFound, ValidationError
 from mailhub.storage import fts
 from mailhub.storage.models import Account, Folder, Message
+from mailhub.storage.tagkeep import retain_tags
 from mailhub.sync.apply import PENDING_PREFIX
 from mailhub.sync.outbox import enqueue, send_payload
 
@@ -211,6 +212,7 @@ class MailActions:
             op_ids.append(op.id)
         if in_trash:
             gone = [m.id for m in in_trash]
+            retain_tags(s, gone, self._clock.now())  # if it is seen again, its tags come back
             fts.delete_messages(s, gone)
             s.execute(delete(Message).where(Message.id.in_(gone)))
         return op_ids

@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Tags · mailhub{% endblock %}
+{% block sidebar %}<div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>{% endblock %}
+{% block main %}
+<div class="tags-page">
+{% include "tags/_manager.html" %}
+</div>
+{% endblock %}

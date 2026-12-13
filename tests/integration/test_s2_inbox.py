@@ -667,7 +667,10 @@ def test_inbox_page_and_partials(app: Any, browser: TestClient) -> None:
     assert lst.count("msg-row unread") == 3
     assert 'aria-selected="false"' in lst
     # reload triggers without "load" (outerHTML swap would loop otherwise)
-    assert 'hx-trigger="scope-changed from:body, sse:mail.changed"' in lst
+    assert (
+        'hx-trigger="scope-changed from:body, sse:mail.changed, '
+        'tags-changed from:body, sse:tags.changed"' in lst
+    )
     # flagged filter
     only = browser.get("/ui/inbox/list?folder=inbox&flagged=1").text
     assert f'data-message-id="{flagged[0]}"' in only and f'data-message-id="{a_ids[0]}"' not in only

@@ -3,10 +3,13 @@
 <div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>
 <div id="folders" hx-get="/ui/inbox/folders"
      hx-trigger="load, scope-changed from:body, sse:mail.changed" hx-swap="innerHTML"></div>
+{# Tag filter list (Sprint 3, tags group). #}
+<div id="tag-sidebar" hx-get="/ui/tags/sidebar" hx-swap="innerHTML"
+     hx-trigger="load, scope-changed from:body, sse:mail.changed, tags-changed from:body, tag-counts-changed from:body, sse:tags.changed"></div>
 {% endblock %}
 {% block main %}
-<section id="message-list" aria-label="Messages" aria-busy="true" data-folder-key="{{ state.key }}"
-         hx-get="{{ list_url }}" hx-trigger="load, scope-changed from:body, sse:mail.changed"
+<section id="message-list" aria-label="Messages" aria-busy="true" data-folder-key="{{ state.key }}" data-tags="{{ state.tags_param }}"
+         hx-get="{{ list_url }}" hx-trigger="load, scope-changed from:body, sse:mail.changed, tags-changed from:body, sse:tags.changed"
          hx-swap="outerHTML" hx-disinherit="*">
   <p class="empty">Loading messages…</p>
 </section>

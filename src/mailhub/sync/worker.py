@@ -151,7 +151,7 @@ class AccountWorker:
         return changed
 
     def _mark_gone(self, s: Session, f: Folder) -> None:
-        remove_folder_messages(s, f)
+        remove_folder_messages(s, f, self._clock.now())
         f.gone, f.cursor = True, None
         log.info("folder %s of account %s is gone on the server", f.name, self.account_id)
 

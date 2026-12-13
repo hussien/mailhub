@@ -16,11 +16,14 @@ from fastapi.responses import HTMLResponse
 
 from mailhub.domain.errors import MailhubError, NotFound, ValidationError
 from mailhub.domain.scope import AccountScope
+from mailhub.domain.tags import parse_tag_ids
 from mailhub.services.mail import ROLE_LABELS, ROLES, MailService, MessageFilters, MessagePage
+from mailhub.services.tags import TAG_ACTIONS
 from mailhub.storage.models import Folder
 from mailhub.storage.repos import AccountRepo, SettingsRepo
 from mailhub.web.api.messages import run_bulk
 from mailhub.web.deps import DbSession
+from mailhub.web.tagging import TAG_COUNTS_CHANGED, bulk_tag, tag_service
 from mailhub.web.templating import render
 
 router = APIRouter()
@@ -44,6 +47,7 @@ class ListState:
     unread: bool = False
     flagged: bool = False
     has_attachment: bool = False
+    tags: tuple[int, ...] = ()  # TAG-3: messages with ALL of these tags
 
     @classmethod
     def from_params(cls, params: dict[str, str]) -> ListState:
@@ -61,11 +65,21 @@ class ListState:
             unread=params.get("unread", "").lower() in _TRUE,
             flagged=params.get("flagged", "").lower() in _TRUE,
             has_attachment=params.get("has_attachment", "").lower() in _TRUE,
+            tags=tuple(sorted(parse_tag_ids(params.get("tags")))),
         )
 
     @property
     def filters(self) -> MessageFilters:
-        return MessageFilters(self.unread, self.flagged, self.has_attachment)
+        return MessageFilters(
+            self.unread, self.flagged, self.has_attachment, tag_ids=frozenset(self.tags)
+        )
+
+    @property
+    def tags_param(self) -> str:
+        return ",".join(str(i) for i in self.tags)
+
+    def tags_without(self, tag_id: int) -> str:
+        return ",".join(str(i) for i in self.tags if i != tag_id)
 
     def params(self, **override: Any) -> dict[str, str]:
         values: dict[str, Any] = {
@@ -74,6 +88,7 @@ class ListState:
             "unread": self.unread,
             "flagged": self.flagged,
             "has_attachment": self.has_attachment,
+            "tags": self.tags_param,
         }
         values.update(override)
         out: dict[str, str] = {}
@@ -127,6 +142,7 @@ def _list_context(
     request: Request, db: DbSession, state: ListState, page: MessagePage, **extra: Any
 ) -> dict[str, Any]:
     now: datetime = request.app.state.mh.clock.now()
+    tag_options = tag_service(request).list_tags(_scope(db))  # Sprint 3 tags: toolbar, filter
     return {
         "state": state,
         "page": page,
@@ -143,13 +159,18 @@ def _list_context(
         "notice": None,
         "errors": [],
         "first_run": not page.items and not AccountRepo(db).ids(),
+        "tag_options": tag_options,
+        "active_tags": [t.chip for t in tag_options if t.id in state.tags],
         **extra,
     }
 
 
 @router.get("/", response_class=HTMLResponse)
 def home(request: Request) -> HTMLResponse:
-    state = ListState()
+    try:  # deep links such as /?tags=3 open that list
+        state = ListState.from_params(dict(request.query_params))
+    except ValidationError:
+        state = ListState()
     return render(request, "inbox/page.html", {"state": state, "list_url": state.url()})
 
 
@@ -195,6 +216,8 @@ async def bulk(request: Request, db: DbSession) -> HTMLResponse:
         ids = []
     if not ids:
         errors.append("Select at least one message first.")
+    elif action in TAG_ACTIONS:  # Sprint 3 tags: local only, no outbox
+        notice, errors = bulk_tag(request, ids, action, flat)
     else:
         try:
             result = run_bulk(request, ids, action)
@@ -213,8 +236,11 @@ async def bulk(request: Request, db: DbSession) -> HTMLResponse:
                 errors.append(f"{len(result.missing)} selected messages no longer exist.")
     db.expire_all()
     page = _load(db, state, None)
-    return render(
+    response = render(
         request,
         "inbox/_list.html",
         _list_context(request, db, state, page, notice=notice, errors=errors),
     )
+    if action in TAG_ACTIONS:
+        response.headers["HX-Trigger"] = TAG_COUNTS_CHANGED  # sidebar counts only
+    return response

@@ -1,0 +1,22 @@
+{# Reader "Tag" control: toggles tags on this one message (TAG-2) or creates a new one.
+   Each control targets #reader itself; nothing here inherits a swap from a container. #}
+<details class="tag-menu reader-tag-menu" hx-disinherit="*"{% if tag_menu_open or tag_error %} open{% endif %}>
+  <summary class="tag-menu-toggle reader-tag">Tag</summary>
+  <div class="tag-menu-panel" role="group" aria-label="Tags for this message">
+    {% if tags_all %}
+    <ul class="tag-menu-list" role="list">
+      {% for t in tags_all %}{% set on = t.id in tags_own_ids %}
+      <li><button type="button" class="tag-toggle" data-tag-id="{{ t.id }}" aria-pressed="{{ 'true' if on else 'false' }}"
+                  hx-post="/ui/tags/message/{{ v.message_id }}/{{ 'remove' if on else 'add' }}/{{ t.id }}" hx-target="#reader">
+        <span class="tag-swatch" style="background: {{ t.css_color }}" aria-hidden="true"></span><span dir="auto">{{ t.name }}</span>
+      </button></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <form class="tag-new-form" hx-post="/ui/tags/message/{{ v.message_id }}/new" hx-target="#reader">
+      <label>New tag <input type="text" name="name" maxlength="50" required autocomplete="off"></label>
+      <button type="submit">Add</button>
+    </form>
+    {% if tag_error %}<p class="banner error" role="alert">{{ tag_error }}</p>{% endif %}
+  </div>
+</details>

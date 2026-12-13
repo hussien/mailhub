@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse
@@ -18,6 +18,7 @@ from markupsafe import Markup
 from mailhub.domain.sanitize import linkify, sanitize_html
 from mailhub.services.reader import BodyState, ReaderService, ReaderView
 from mailhub.web.security import reader_frame_csp
+from mailhub.web.tagging import reader_tag_context
 from mailhub.web.templating import is_htmx, render
 
 router = APIRouter()
@@ -35,7 +36,9 @@ def reader_service(request: Request) -> ReaderService:
     return ReaderService(mh.sessions, mh.clock, mh.actions, fetch_raw, mh.bus)
 
 
-def _render_view(request: Request, view: ReaderView, *, remote: bool) -> HTMLResponse:
+def _render_view(
+    request: Request, view: ReaderView, *, remote: bool, extra: dict[str, Any] | None = None
+) -> HTMLResponse:
     remote_blocked = 0
     if view.state is BodyState.READY and view.has_html:
         remote_blocked = sanitize_html(view.html, allow_remote=remote).remote_blocked
@@ -45,9 +48,15 @@ def _render_view(request: Request, view: ReaderView, *, remote: bool) -> HTMLRes
         "remote": remote,
         "remote_blocked": remote_blocked,
         "paragraphs": linkify(view.text) if not view.has_html else [],
+        # Tag chips and the Tag control (Sprint 3, tags group: web/tagging.py).
+        **reader_tag_context(request, view.message_id, [t.id for t in view.thread]),
+        **(extra or {}),
     }
     template = "reader/view.html" if is_htmx(request) else "reader/page.html"
     return render(request, template, ctx)
+
+
+render_view = _render_view  # used by the tags pages to answer with the reader pane
 
 
 @router.get("/ui/reader/{message_id}", response_class=HTMLResponse)

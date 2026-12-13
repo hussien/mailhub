@@ -1,1 +1,71 @@
-/* Tags (Sprint 3). */
+/* Tags (Sprint 3): chips, sidebar filter, Tag menus, management page. */
+.tags { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.tags:empty { display: none; }
+.tag-chip { display: inline-flex; align-items: center; max-width: 12em; padding: 0 7px;
+  border-radius: 999px; font-size: 12px; line-height: 18px; font-weight: 500;
+  background: var(--tag-color, #475569); color: var(--tag-text, #fff);
+  border: 1px solid var(--tag-color, #475569); }
+.tag-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Aggregate: on some message of the conversation. Lighter: outline, dashed, page colours. */
+.tag-chip-aggregate { background: transparent; color: var(--fg); border-style: dashed; }
+.tag-chip-aggregate::before { content: ""; width: 8px; height: 8px; border-radius: 50%;
+  margin-right: 4px; background: var(--tag-color, #475569); flex: none; }
+.msg-row .tags { justify-content: flex-end; }
+.reader-tags { margin: 4px 0; }
+.thread-tags { margin: 2px 0 6px; }
+.reader-thread li .tags { margin-left: 6px; }
+
+.tag-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 50%; flex: none;
+  border: 1px solid rgba(0, 0, 0, .15); }
+
+/* Tag menus (reader actions, inbox bulk toolbar) */
+.tag-menu { position: relative; display: inline-block; }
+.tag-menu > summary { list-style: none; cursor: pointer; padding: 4px 10px; border: 1px solid var(--line);
+  border-radius: var(--radius); }
+.tag-menu > summary::-webkit-details-marker { display: none; }
+.bulk-tag-menu > summary { font-size: 12px; padding: 2px 8px; }
+.tag-menu-panel { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; min-width: 14rem;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .15); display: flex; flex-direction: column; gap: 6px; }
+.tag-menu-list { list-style: none; margin: 0; padding: 0; max-height: 14rem; overflow: auto; }
+.tag-toggle { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; text-align: left; }
+.tag-toggle[aria-pressed="true"] { background: var(--sel); font-weight: 600; }
+.tag-toggle[aria-pressed="true"]::after { content: "✓"; margin-left: auto; }
+.tag-menu-panel label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.tag-new-form { display: flex; gap: 4px; align-items: flex-end; }
+.tag-menu-buttons { display: flex; gap: 4px; }
+
+/* Sidebar */
+.tag-sidebar { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+.tag-sidebar-title { font-size: 13px; margin: 0 0 4px; padding: 0 8px; display: flex;
+  justify-content: space-between; color: var(--muted); }
+.tag-sidebar-manage { font-weight: 400; font-size: 12px; color: inherit; }
+.tag-sidebar ul { list-style: none; margin: 0; padding: 0; }
+.tag-filter { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 6px;
+  border: 0; padding: 3px 8px; }
+.tag-filter:hover, .tag-filter:focus-visible { background: var(--sel); }
+.tag-filter[aria-pressed="true"] { background: var(--sel); outline: 2px solid var(--accent); outline-offset: -2px; }
+.tag-filter .count { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tag-sidebar .empty { color: var(--muted); padding: 4px 8px; margin: 0; }
+.tag-active-filter { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; }
+.tag-filter-remove { display: inline-flex; gap: 2px; align-items: center; border: 0; padding: 0 2px; }
+
+/* Management page */
+.tags-page { grid-column: 1 / -1; overflow: auto; padding: 16px; }
+.tag-manager { max-width: 48rem; }
+.tag-manager-hint { color: var(--muted); }
+.tag-create, .tag-item { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px;
+  margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+.tag-list { list-style: none; margin: 0; padding: 0; }
+.tag-item-head { display: flex; gap: 8px; align-items: center; }
+.tag-usage { color: var(--muted); font-size: 12px; }
+.tag-edit { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.tag-palette { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.tag-palette legend { font-size: 12px; color: var(--muted); padding: 0; margin-bottom: 2px; }
+.tag-swatch-choice { display: inline-flex; cursor: pointer; }
+.tag-swatch-choice input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.tag-swatch-choice .tag-swatch { width: 22px; height: 22px; }
+.tag-swatch-choice input:checked + .tag-swatch { outline: 2px solid var(--fg); outline-offset: 2px; }
+.tag-swatch-choice input:focus-visible + .tag-swatch { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tag-confirm { background: var(--warn-bg); padding: 8px; border-radius: var(--radius); }
+button.danger { background: #b91c1c; border-color: #b91c1c; color: #fff; }

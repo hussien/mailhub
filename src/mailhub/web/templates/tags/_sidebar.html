@@ -1,0 +1,20 @@
+{# Sidebar tag filter (TAG-3). Buttons toggle tags in the shown list (static/js/tags.js);
+   two selected tags combine: messages with ALL of them. Counts are for the account scope. #}
+{% from "tags/_chips.html" import chip %}
+<section class="tag-sidebar" aria-labelledby="tag-sidebar-title">
+  <h2 id="tag-sidebar-title" class="tag-sidebar-title">Tags <a class="tag-sidebar-manage" href="/ui/tags">Manage</a></h2>
+  {% if tags %}
+  <ul role="list">
+    {% for t in tags %}
+    <li>
+      <button type="button" class="tag-filter" data-tag-filter="{{ t.id }}" aria-pressed="false"
+              aria-label="Show messages tagged {{ t.name }} ({{ t.count }})">
+        {{ chip(t) }}<span class="count">{{ t.count }}</span>
+      </button>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">No tags yet.</p>
+  {% endif %}
+</section>

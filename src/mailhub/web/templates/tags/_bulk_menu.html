@@ -1,0 +1,16 @@
+{# Inbox bulk toolbar "Tag" control: inside #bulk-form, submits action=tag|untag with tag_id
+   (or new_tag to create one). Buttons share .bulk-action so they need a selection. #}
+<details class="tag-menu bulk-tag-menu">
+  <summary class="tag-menu-toggle">Tag…</summary>
+  <div class="tag-menu-panel">
+    <label>Tag <select name="tag_id" class="bulk-tag-select">
+      <option value="">Choose a tag</option>
+      {% for t in tag_options %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+    </select></label>
+    <label>or new tag <input type="text" name="new_tag" maxlength="50" autocomplete="off" class="bulk-tag-new"></label>
+    <div class="tag-menu-buttons">
+      <button type="submit" name="action" value="tag" class="bulk-action" data-bulk-action="tag" disabled>Add tag</button>
+      <button type="submit" name="action" value="untag" class="bulk-action" data-bulk-action="untag" disabled>Remove tag</button>
+    </div>
+  </div>
+</details>
