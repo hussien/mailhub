@@ -38,10 +38,6 @@ def _seed(app, n: int = 3, unread: tuple[int, ...] = (2, 3, 4)) -> list[int]:  #
     return ids
 
 
-def _route_exists(app, path: str) -> bool:  # type: ignore[no-untyped-def]
-    return any(getattr(r, "path", None) == path for r in app.routes)
-
-
 def _picker_checked(html: str) -> set[int]:
     return {int(m) for m in re.findall(r'value="(\d+)"\s+checked', html)}
 
@@ -82,23 +78,13 @@ def test_t_flt_01_scope_returns_only_selected_accounts(app, browser) -> None:  #
     assert _picker_unchecked(html) == {c}
     assert f'data-unread-for="{c}"' in html  # badges for every account, scope or not
 
-    if _route_exists(app, "/api/v1/folders"):
-        folders = browser.get(f"/api/v1/folders?accounts={param}").json()
-        items = folders if isinstance(folders, list) else folders.get("items", [])
-        assert items, folders
-        assert {f["account_id"] for f in items} <= {a, b}
-    if _route_exists(app, "/api/v1/messages"):
-        msgs = browser.get(f"/api/v1/messages?accounts={param}").json()
-        items = msgs if isinstance(msgs, list) else msgs.get("items", msgs.get("messages", []))
-        assert items, msgs
-        assert {m["account_id"] for m in items} == {a, b}
-
-
-def test_t_flt_01_folders_and_messages_routes_after_merge(app, browser) -> None:  # type: ignore[no-untyped-def]
-    """Documents what still needs checking once agent A's list API is merged."""
-    missing = [p for p in ("/api/v1/messages", "/api/v1/folders") if not _route_exists(app, p)]
-    if missing:
-        pytest.skip(f"not in this branch (agent A's feature group): {', '.join(missing)}")
+    folders = browser.get(f"/api/v1/folders?accounts={param}").json()
+    assert [x["account_id"] for x in folders["accounts"]] == [a, b]
+    assert folders["roles"]["inbox"] == 5  # unread in A (2) + B (3), C left out
+    msgs = browser.get(f"/api/v1/messages?accounts={param}").json()["items"]
+    assert {m["account_id"] for m in msgs} == {a, b}
+    # With no accounts= the list endpoints fall back to the saved scope.
+    assert {m["account_id"] for m in browser.get("/api/v1/messages").json()["items"]} == {a, b}
 
 
 # -- T-FLT-04 --

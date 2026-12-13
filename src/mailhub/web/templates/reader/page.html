@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block sidebar %}<div id="account-picker"></div><div id="folders"></div>{% endblock %}
+{% block sidebar %}<div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>{% endblock %}
 {% block main %}
 <section id="reader" class="reader-standalone" aria-label="Reading pane">{% include "reader/view.html" %}</section>
 {% endblock %}

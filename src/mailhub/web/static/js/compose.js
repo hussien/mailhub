@@ -161,3 +161,8 @@
     }
   });
 })();
+
+// The CSP forbids inline handlers, so block native submission of the compose form here.
+document.addEventListener("submit", (e) => {
+  if (e.target instanceof HTMLFormElement && e.target.id === "compose-form") e.preventDefault();
+});

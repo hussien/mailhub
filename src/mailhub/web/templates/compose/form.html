@@ -2,7 +2,7 @@
 <div class="compose" id="compose" data-draft-id="{{ draft.id }}"
      data-save-url="/ui/compose/{{ draft.id }}/save">
   <h2 class="compose-title">{% if draft.mode == "reply" %}Reply{% elif draft.mode == "reply_all" %}Reply all{% elif draft.mode == "forward" %}Forward{% else %}New message{% endif %}</h2>
-  <form id="compose-form" class="compose-form" autocomplete="off" onsubmit="return false">
+  <form id="compose-form" class="compose-form" autocomplete="off">
     <input type="hidden" name="version" value="{{ draft.version }}">
     <div class="compose-row">
       <label for="compose-from">From</label>
