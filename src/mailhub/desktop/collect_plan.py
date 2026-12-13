@@ -1,0 +1,257 @@
+"""The rules of the web mail collector that need no browser (unit-tested on their own).
+
+The collector page hands over what the Outlook page itself loaded, already reduced to message
+fields by ``collector_hook.js``. Here those records are checked against the batch format of
+:mod:`mailhub.domain.web_mail`, grouped into batches, and matched to the messages the server
+still needs. Nothing here talks to the network or to Qt.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, TypeGuard
+
+from mailhub.domain.errors import ValidationError
+from mailhub.domain.web_mail import CONV_PREFIX, MAX_BATCH, MAX_ID, parse_message
+
+FOLDER = "inbox"
+MAX_PAYLOAD = 50_000_000  # characters of one capture from the page
+MAX_RECORDS = 5000  # records of one capture
+MAX_FOLDER_IDS = 500
+MAX_NEED = 20
+MAX_LABEL = 2000
+
+STATUS_SIGN_IN = "Sign in to Outlook in mailhub's window to collect its mail"
+STATUS_EMPTY = "No messages found on the Outlook page"
+STATUS_FALLBACK = "Outlook's page changed; reading the page as a fallback"
+STATUS_LOAD = "Could not open Outlook on the web"
+
+# The only fields of a record that are ever posted (the batch format's message fields).
+MESSAGE_FIELDS = (
+    "remote_id",
+    "conversation_id",
+    "open_id",
+    "internet_message_id",
+    "subject",
+    "from",
+    "to",
+    "cc",
+    "date",
+    "preview",
+    "is_read",
+    "is_flagged",
+    "has_attachments",
+    "body",
+)
+
+
+@dataclass(frozen=True)
+class Record:
+    """One message (or ``conv:`` conversation row) as the page reported it."""
+
+    message: dict[str, Any]  # only MESSAGE_FIELDS: what is posted
+    date: datetime
+    folder_item_ids: tuple[str, ...] = ()  # a conversation's items in this folder (kept here)
+
+    @property
+    def remote_id(self) -> str:
+        return str(self.message["remote_id"])
+
+    @property
+    def sender_email(self) -> str:
+        sender = self.message.get("from")
+        return str(sender.get("email") or "").lower() if isinstance(sender, dict) else ""
+
+    @property
+    def has_body(self) -> bool:
+        body = self.message.get("body")
+        return isinstance(body, dict) and isinstance(body.get("content"), str)
+
+
+@dataclass(frozen=True)
+class Capture:
+    kind: str  # "list" (folder listing) or "items" (an opened message or conversation)
+    offset: int | None  # the listing's paging offset; None when unknown
+    records: tuple[Record, ...]
+
+
+@dataclass(frozen=True)
+class NeedItem:
+    remote_id: str
+    open_id: str
+
+
+@dataclass(frozen=True)
+class Target:
+    id: int
+    base: str
+    interval: float
+
+
+def _is_id(value: Any) -> TypeGuard[str]:
+    return isinstance(value, str) and 0 < len(value) <= MAX_ID and value.isprintable()
+
+
+def clean_record(raw: Any) -> Record | None:
+    """The record reduced to the batch format's fields, or None when it would not validate."""
+    if not isinstance(raw, dict):
+        return None
+    message = {k: raw[k] for k in MESSAGE_FIELDS if k in raw and raw[k] is not None}
+    try:
+        parsed = parse_message(message)
+    except ValidationError:
+        return None
+    folder_ids = raw.get("folder_item_ids")
+    ids: tuple[str, ...] = ()
+    if isinstance(folder_ids, list):
+        ids = tuple(i for i in folder_ids[:MAX_FOLDER_IDS] if _is_id(i))
+    return Record(message, parsed.date, ids)
+
+
+def parse_capture(payload: Any) -> Capture | None:
+    """A capture string from the collector page, or None when it is not one."""
+    if not isinstance(payload, str) or len(payload) > MAX_PAYLOAD:
+        return None
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("kind") not in ("list", "items"):
+        return None
+    offset = data.get("offset")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        offset = None
+    raw = data.get("records")
+    if not isinstance(raw, list):
+        return None
+    records = tuple(r for r in (clean_record(x) for x in raw[:MAX_RECORDS]) if r is not None)
+    return Capture(str(data["kind"]), offset, records)
+
+
+def merge(captures: list[Capture], kind: str) -> list[Record]:
+    """The records of the captures of one kind, one per remote id (the last wins), newest
+    first."""
+    by_id: dict[str, Record] = {}
+    for c in captures:
+        if c.kind == kind:
+            for r in c.records:
+                by_id[r.remote_id] = r
+    return sorted(by_id.values(), key=lambda r: r.date, reverse=True)
+
+
+def batch(messages: list[dict[str, Any]], source: str, oldest: datetime | None) -> dict[str, Any]:
+    return {
+        "folder": FOLDER,
+        "source": source,
+        "listing": {"oldest": oldest.isoformat()} if oldest is not None else None,
+        "messages": messages,
+    }
+
+
+def list_batches(captures: list[Capture]) -> list[dict[str, Any]]:
+    """Batches for the folder listing the page loaded.
+
+    Only the first batch can carry ``listing`` (the server removes copies in its range that the
+    batch lacks), and only when the newest record came from a first page (offset 0), so the
+    range from the top of the folder down to ``oldest`` is known to be complete.
+    """
+    records = merge(captures, "list")
+    if not records:
+        return []
+    first_page = {
+        r.remote_id for c in captures if c.kind == "list" and c.offset == 0 for r in c.records
+    }
+    first_dates = [r.date for r in records if r.remote_id in first_page]
+    chunks = [records[i : i + MAX_BATCH] for i in range(0, len(records), MAX_BATCH)]
+    out = []
+    for n, chunk in enumerate(chunks):
+        oldest = None
+        if n == 0 and records[0].remote_id in first_page and first_dates:
+            oldest = max(min(first_dates), chunk[-1].date)
+        out.append(batch([r.message for r in chunk], "json", oldest))
+    return out
+
+
+def item_records(
+    captures: list[Capture], need: NeedItem, folder_ids: tuple[str, ...], own_email: str
+) -> list[Record]:
+    """The records an opened message or conversation brought that belong in the folder."""
+    records = [r for r in merge(captures, "items") if not r.remote_id.startswith(CONV_PREFIX)]
+    if not need.remote_id.startswith(CONV_PREFIX):
+        return [r for r in records if r.remote_id == need.remote_id]
+    if folder_ids:
+        keep = set(folder_ids)
+        return [r for r in records if r.remote_id in keep]
+    own = own_email.lower()
+    return [r for r in records if not own or r.sender_email != own]
+
+
+def page_body_batch(known: Record, html: str) -> dict[str, Any]:
+    """A message whose text was read off the reading pane (the page's data was not seen)."""
+    message = dict(known.message)
+    message["body"] = {"type": "html", "content": html}
+    return batch([message], "page", None)
+
+
+def row_record(convid: Any, label: Any, now: datetime) -> Record | None:
+    """A conversation row read off the message list (``data-convid`` and its ``aria-label``)."""
+    if not _is_id(convid) or not isinstance(label, str):
+        return None
+    text = " ".join(label.split())[:MAX_LABEL]
+    if not text:
+        return None
+    lower = text.lower()
+    return clean_record(
+        {
+            "remote_id": CONV_PREFIX + convid,
+            "conversation_id": convid,
+            "subject": text[:300],
+            "preview": text,
+            "date": now.isoformat(),
+            "is_read": not lower.startswith("unread"),
+            "has_attachments": "has attachment" in lower,
+            "is_flagged": "flagged" in lower,
+        }
+    )
+
+
+def row_records(rows: Any, now: datetime) -> list[Record]:
+    """The conversation rows read off the message list (first copy of an id wins)."""
+    records: dict[str, Record] = {}
+    for row in rows[:MAX_BATCH] if isinstance(rows, list) else []:
+        if isinstance(row, dict):
+            r = row_record(row.get("convid"), row.get("label"), now)
+            if r is not None:
+                records.setdefault(r.remote_id, r)
+    return list(records.values())
+
+
+def parse_need_items(response: Any) -> list[NeedItem]:
+    """``need_items`` of the server's answer to a batch (newest first, at most 20)."""
+    raw = response.get("need_items") if isinstance(response, dict) else None
+    out: list[NeedItem] = []
+    seen: set[str] = set()
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        rid, oid = item.get("remote_id"), item.get("open_id")
+        if _is_id(rid) and _is_id(oid) and rid not in seen:
+            seen.add(rid)
+            out.append(NeedItem(rid, oid))
+    return out[:MAX_NEED]
+
+
+def parse_targets(response: Any) -> list[Target]:
+    out: list[Target] = []
+    for item in response if isinstance(response, list) else []:
+        if not isinstance(item, dict):
+            continue
+        aid, base, interval = item.get("id"), item.get("base"), item.get("interval")
+        if isinstance(aid, bool) or not isinstance(aid, int) or not isinstance(base, str):
+            continue
+        if isinstance(interval, bool) or not isinstance(interval, int | float):
+            interval = 900
+        out.append(Target(aid, base, float(interval)))
+    return out

@@ -13,8 +13,13 @@ How the pieces talk:
   any client; the server applies the account's notification setting and pushes the badge and
   notification to the page over SSE, where they take the normal notification path.
 
-mailhub never reads the site's passwords, cookies or page content: the only things it reads
-are the page title (for an unread count such as "(3)") and the notifications the site sends.
+- mail from web accounts (``collector.py``): for an account whose mail is collected, a second,
+  hidden page of the site in the same profile reads the message fields the Outlook page itself
+  loads, and the window posts them to the server as read-only copies.
+
+mailhub never reads the site's passwords, cookies, tokens or storage. From the page the user
+sees it reads only the page title (for an unread count such as "(3)") and the notifications the
+site sends; from the hidden collector page, only message fields.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
@@ -69,9 +74,13 @@ from mailhub.domain.web_accounts import (
     notification_origins,
     title_unread,
 )
+from mailhub.domain.web_mail import collect_base
 from mailhub.events import Event, EventBus
 from mailhub.services.accounts import AccountService
 from mailhub.services.web_accounts import WebAccountService
+
+if TYPE_CHECKING:
+    from mailhub.desktop.collector import CollectorTimings, Poster, WebCollector
 
 log = logging.getLogger(__name__)
 
@@ -99,6 +108,20 @@ def _downloads_dir() -> Path:
     return Path(loc) if loc else Path.home() / "Downloads"
 
 
+class _Delivery(QObject):
+    """Hands an API answer back to the Qt thread (the signal is queued across threads)."""
+
+    ready = Signal(object, object)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ready.connect(self._deliver)
+
+    @Slot(object, object)
+    def _deliver(self, done: Callable[[Any], None], result: Any) -> None:
+        done(result)
+
+
 class ApiClient:
     """Calls the mailhub server with the session token, off the UI thread."""
 
@@ -106,24 +129,53 @@ class ApiClient:
         self.base_url = base_url.rstrip("/")
         self._token = token
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mailhub-shell-api")
+        self._delivery = _Delivery()  # created on the Qt thread, so it delivers there
+        self._closed = False
 
-    def _call(self, method: str, path: str, body: dict[str, Any]) -> None:
+    def _call(self, method: str, path: str, body: dict[str, Any] | None) -> Any:
+        """The JSON answer ({} when empty), or None when the call failed."""
+        headers = {"Authorization": f"Bearer {self._token}"}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
         req = urllib.request.Request(  # noqa: S310 - our own loopback server, http only
             self.base_url + path,
-            data=json.dumps(body).encode(),
+            data=json.dumps(body).encode() if body is not None else None,
             method=method,
-            headers={"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"},
+            headers=headers,
         )
         try:
-            with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310
-                resp.read()
+            with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310
+                raw = resp.read()
+            return json.loads(raw) if raw.strip() else {}
         except Exception:  # the window must keep working when a report fails
             log.warning("mailhub API call %s %s failed", method, path, exc_info=True)
+            return None
 
     def send(self, method: str, path: str, body: dict[str, Any]) -> None:
-        self._pool.submit(self._call, method, path, body)
+        if not self._closed:
+            self._pool.submit(self._call, method, path, body)
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None,
+        done: Callable[[Any], None],
+    ) -> None:
+        """Call the server off the UI thread; ``done(answer)`` runs later on the Qt thread with
+        the JSON answer ({} when empty) or None when the call failed."""
+        if self._closed:
+            return
+
+        def run() -> None:
+            result = self._call(method, path, body)
+            if not self._closed:
+                self._delivery.ready.emit(done, result)
+
+        self._pool.submit(run)
 
     def close(self) -> None:
+        self._closed = True
         self._pool.shutdown(wait=True)
 
 
@@ -279,10 +331,11 @@ class _PopupPage(WebPage):
 class WebAccountView:
     """One web account in the window: its profile, its overlay view and its pop-ups."""
 
-    def __init__(self, shell: DesktopShell, account_id: int, url: str) -> None:
+    def __init__(self, shell: DesktopShell, account_id: int, url: str, email: str = "") -> None:
         self.shell = shell
         self.id = account_id
         self.url = url
+        self.email = email
         self.origin = _origin(url)
         self.dir = shell.profiles_root / str(account_id)
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -383,7 +436,7 @@ def _delete_now(*objects: QObject) -> None:
 class DesktopShell(QMainWindow):
     """mailhub's main window."""
 
-    _busEvent = Signal(str, int)
+    _busEvent = Signal(str, object)
 
     def __init__(
         self,
@@ -395,6 +448,8 @@ class DesktopShell(QMainWindow):
         bus: EventBus,
         data_dir: Path,
         profiles_root: Path,
+        poster: Poster | None = None,
+        collector_timings: CollectorTimings | None = None,
     ) -> None:
         super().__init__()
         self.setWindowTitle("mailhub")
@@ -407,7 +462,12 @@ class DesktopShell(QMainWindow):
         self.allow_loopback_http = web.allow_loopback_http
         self.profiles_root = profiles_root
         self.api = ApiClient(self.base_url, session_token)
+        # Calls of the mail collector to the server (tests put their own in its place).
+        self.poster: Poster = poster or self.api.request
+        self.collector_timings = collector_timings
         self.accounts: dict[int, WebAccountView] = {}
+        self.collectors: dict[int, WebCollector] = {}
+        self._closing = False
         self.current: int | None = None
         self.shown: list[ShownNotification] = []
         self.downloads: list[Path] = []
@@ -453,6 +513,7 @@ class DesktopShell(QMainWindow):
         accounts.desktop_attached = True
         self._busEvent.connect(self._on_bus)
         self._unsubscribe = bus.subscribe(self._bus_listener)
+        self.fetch_collect_targets()
 
     # -- setup -------------------------------------------------------------------------------------
 
@@ -503,7 +564,7 @@ class DesktopShell(QMainWindow):
             w = self._web.get(account_id)
         except Exception:
             return None
-        av = WebAccountView(self, account_id, w.url)
+        av = WebAccountView(self, account_id, w.url, w.email)
         self.accounts[account_id] = av
         return av
 
@@ -577,19 +638,78 @@ class DesktopShell(QMainWindow):
         self.external_opened.append(url.toString())
         QDesktopServices.openUrl(url)
 
-    # -- account removal ---------------------------------------------------------------------------
+    # -- collecting mail from web accounts ---------------------------------------------------------
+
+    def fetch_collect_targets(self) -> None:
+        """Ask the server which web accounts' mail is collected, and start or stop collectors."""
+        if not self._closing:
+            self.poster("GET", "/api/v1/web-accounts/collect-targets", None, self._on_targets)
+
+    def _on_targets(self, answer: Any) -> None:
+        if self._closing or answer is None:
+            return
+        from mailhub.desktop.collect_plan import parse_targets
+        from mailhub.desktop.collector import WebCollector
+
+        wanted: dict[int, float] = {}
+        for target in parse_targets(answer):
+            av = self.account_view(target.id)
+            if av is None:
+                continue
+            # Only the account's own mail pages, whatever the answer says.
+            base = collect_base(av.url, allow_loopback_http=self.allow_loopback_http)
+            if base is None:
+                continue
+            if base != target.base:
+                log.warning("web account %s: collect base differs; using its own", target.id)
+            wanted[target.id] = target.interval
+            c = self.collectors.get(target.id)
+            if c is None or c.base != base:
+                if c is not None:
+                    c.stop()
+                self.collectors[target.id] = WebCollector(
+                    av, base, target.interval, self.poster, timings=self.collector_timings
+                )
+            else:
+                c.set_interval(target.interval)
+        for aid in [a for a in self.collectors if a not in wanted]:
+            self.collectors.pop(aid).stop()
+
+    def refresh_collection(self, account_id: int | None = None) -> None:
+        for aid, c in self.collectors.items():
+            if account_id is None or aid == account_id:
+                c.refresh()
+
+    def _stop_collector(self, account_id: int) -> None:
+        c = self.collectors.pop(account_id, None)
+        if c is not None:
+            c.stop()
+
+    # -- bus events (account removal, collection) --------------------------------------------------
 
     def _bus_listener(self, event: Event) -> None:  # runs on the server thread
         if event.kind == "account.removed" and event.data.get("web"):
             self._busEvent.emit(event.kind, int(event.data["account_id"]))
+        elif event.kind == "web.accounts":
+            self._busEvent.emit(event.kind, None)
+        elif event.kind == "web.refresh":
+            aid = event.data.get("account_id")
+            self._busEvent.emit(event.kind, aid if isinstance(aid, int) else None)
 
-    @Slot(str, int)
-    def _on_bus(self, kind: str, account_id: int) -> None:
-        if kind == "account.removed":
+    @Slot(str, object)
+    def _on_bus(self, kind: str, account_id: int | None) -> None:
+        if self._closing:
+            return
+        if kind == "account.removed" and account_id is not None:
             self.drop_account(account_id)
+        elif kind == "web.accounts":
+            self.fetch_collect_targets()
+        elif kind == "web.refresh":
+            self.refresh_collection(account_id)
 
     def drop_account(self, account_id: int) -> None:
         """Close a removed account's views and delete its browser profile from disk."""
+        self._stop_collector(account_id)  # its page goes before the profile
         av = self.accounts.pop(account_id, None)
         path = self.profiles_root / str(account_id)
         if av is None:
@@ -603,7 +723,10 @@ class DesktopShell(QMainWindow):
     def shutdown(self) -> None:
         """Close every browser view and profile (pages first) so cookies are written out."""
         self._unsubscribe()
+        self._closing = True
         self._accounts.desktop_attached = False
+        for aid in list(self.collectors):
+            self._stop_collector(aid)  # pages before profiles
         for av in self.accounts.values():
             av.close()
         self.accounts.clear()
