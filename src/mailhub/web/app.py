@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -37,8 +38,10 @@ from mailhub.storage.models import Account
 from mailhub.sync.engine import SyncEngine
 from mailhub.sync.outbox import Outbox
 from mailhub.sync.worker import AccountWorker
+from mailhub.web import pages
 from mailhub.web.api import accounts as accounts_api
 from mailhub.web.security import CSRF_COOKIE, SESSION_COOKIE, SecurityGuard, _eq
+from mailhub.web.templating import STATIC_DIR
 
 
 @dataclass
@@ -165,14 +168,7 @@ def create_app(
         resp.set_cookie(CSRF_COOKIE, secrets.token_urlsafe(24), httponly=False, **cookie_args)  # type: ignore[arg-type]
         return resp
 
-    @app.get("/", response_class=HTMLResponse)
-    async def index() -> str:
-        notice = f"<p role='status'>{state.secret_warning}</p>" if state.secret_warning else ""
-        return (
-            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-            "<title>mailhub</title></head><body><h1>mailhub</h1>"
-            f"{notice}<p>Sprint 0 skeleton is running.</p></body></html>"
-        )
-
     app.include_router(accounts_api.router, prefix="/api/v1")
+    app.include_router(pages.router)
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app

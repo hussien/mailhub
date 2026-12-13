@@ -1,0 +1,24 @@
+/* mailhub base styles. Feature styles go in their own sections below, one per feature group. */
+:root {
+  --bg: #ffffff; --fg: #1f2328; --muted: #656d76; --line: #d0d7de; --accent: #0969da;
+  --sel: #ddf4ff; --warn-bg: #fff8c5; --err-bg: #ffebe9; --radius: 6px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Arabic", sans-serif;
+  font-size: 14px; color: var(--fg); background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #30363d; --accent: #4493f8;
+          --sel: #121d2f; --warn-bg: #3b2e00; --err-bg: #3d1414; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; }
+.layout { flex: 1; display: grid; grid-template-columns: 240px 1fr; min-height: 0; }
+.sidebar { border-right: 1px solid var(--line); overflow: auto; padding: 8px; }
+.main { display: grid; grid-template-columns: minmax(320px, 2fr) 3fr; min-height: 0; }
+.banner { padding: 6px 12px; }
+.banner.warn { background: var(--warn-bg); }
+.banner.error { background: var(--err-bg); }
+button, .btn { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius);
+               background: transparent; color: inherit; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.account-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }

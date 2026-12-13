@@ -1,0 +1,14 @@
+"""HTML pages (HTMX). Each feature group owns one module and one templates/ subfolder."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter
+
+from mailhub.web.pages import accounts, compose, events, inbox, reader
+
+router = APIRouter()
+router.include_router(inbox.router)
+router.include_router(reader.router)
+router.include_router(compose.router)
+router.include_router(accounts.router)
+router.include_router(events.router)
