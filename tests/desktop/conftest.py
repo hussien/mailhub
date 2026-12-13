@@ -116,7 +116,7 @@ class Desktop:
         )
         return int(added.id)
 
-    def open_window(self, width: int = 1200, height: int = 800) -> DesktopShell:
+    def open_window(self, width: int = 1200, height: int = 800, **shell_kw: Any) -> DesktopShell:
         shell = DesktopShell(
             base_url=self.base_url,
             session_token=TOKEN,
@@ -125,6 +125,7 @@ class Desktop:
             bus=self.state.bus,
             data_dir=self.settings.data_dir,
             profiles_root=self.settings.web_profiles_dir,
+            **shell_kw,
         )
         shell.resize(width, height)
         shell.show()
