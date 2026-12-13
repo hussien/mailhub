@@ -24,6 +24,18 @@
       <span class="tags">{{ chips(m.tags) }}</span>
     </button>
   </div>
+  {% if not m.read_only %}
+  {# Quick delete: only this row is replaced (by "Moved to Trash … Undo"); the list stays. #}
+  <div role="gridcell" class="row-actions">
+    {% set forever = m.folder_role == 'trash' %}
+    <button type="button" class="row-delete" data-row-delete
+            hx-post="/ui/inbox/messages/{{ m.id }}/delete" hx-target="closest .msg-row" hx-swap="outerHTML"
+            {% if forever %}hx-confirm="Delete “{{ m.subject or '(no subject)' }}” for good? This cannot be undone."{% endif %}
+            title="{{ 'Delete for good' if forever else 'Delete' }}"
+            aria-label="{{ 'Delete for good' if forever else 'Delete' }}: {{ m.subject or '(no subject)' }}"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5M7 7v4M9 7v4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    {% if row_error %}<span class="row-error" role="alert">{{ row_error }}</span>{% endif %}
+  </div>
+  {% endif %}
 </div>
 {% endfor %}
 {% if more_url %}

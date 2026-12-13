@@ -243,6 +243,62 @@ class MailActions:
             self._log("move", message_ids, f"to {name}")
         return op_ids
 
+    def undo_delete(self, message_id: int, folder_id: int) -> None:
+        """Bring a message deleted to Trash back to ``folder_id`` (the row's Undo).
+
+        While the move to Trash is still waiting in the outbox it is simply taken out (nothing
+        reaches the server). Once it has reached the server and the Trash copy is synced, the
+        message is moved back like any move. In between, ``Conflict`` asks to try again."""
+        with self._sessions() as s, s.begin():
+            m = s.get(Message, message_id)
+            if m is None:
+                raise NotFound("This message was deleted for good.")
+            if m.folder_id == folder_id:
+                return
+            refuse_read_only(s, [m])
+            target = s.get(Folder, folder_id)
+            if target is None or target.gone or target.account_id != m.account_id:
+                raise NotFound("The folder it came from no longer exists.")
+            if not m.remote_id.startswith(PENDING_PREFIX):
+                ops = self._move_in(s, [m], target)
+                undone_locally = False
+            else:
+                ops, undone_locally = [], self._cancel_queued_move(s, m)
+                if not undone_locally:
+                    raise Conflict("The delete is reaching the server. Try Undo again shortly.")
+            account_id = m.account_id
+        if ops:
+            self._queued([account_id])
+        self._log("undo_delete", [message_id], "" if undone_locally else "moved back from Trash")
+
+    @staticmethod
+    def _cancel_queued_move(s: Session, m: Message) -> bool:
+        """Take ``m`` out of a move still queued (never tried) and put the row back as it
+        was. False when no such move is waiting (it is running or done)."""
+        ops = s.scalars(
+            select(PendingOperation).where(
+                PendingOperation.account_id == m.account_id,
+                PendingOperation.kind == "move",
+                PendingOperation.status == OperationStatus.QUEUED,
+                PendingOperation.attempts == 0,
+            )
+        ).all()
+        for op in ops:
+            undo = [u for u in op.payload.get("undo", []) if u.get("id") == m.id]
+            if not undo:
+                continue
+            entry = undo[0]
+            rest_undo = [u for u in op.payload["undo"] if u.get("id") != m.id]
+            rest_ids = [r for r in op.payload["remote_ids"] if r != entry["remote_id"]]
+            if rest_ids:
+                op.payload = {**op.payload, "undo": rest_undo, "remote_ids": rest_ids}
+            else:
+                s.delete(op)
+            m.folder_id = int(entry["folder_id"])
+            m.remote_id = str(entry["remote_id"])
+            return True
+        return False
+
     def _role_folder(self, s: Session, account_id: int, role: str) -> Folder | None:
         return s.scalar(
             select(Folder)

@@ -268,3 +268,54 @@ def refresh(request: Request, db: DbSession) -> HTMLResponse:
     else:
         text = "Checking for new mail…"
     return render(request, "inbox/_refresh_status.html", {"text": text})
+
+
+# -- the delete icon on a row: only that row changes, the list is not reloaded --------------
+
+
+def _one_row(request: Request, db: DbSession, message_id: int, **extra: Any) -> HTMLResponse:
+    row = MailService(db).get_message(_scope(db), message_id)
+    now = request.app.state.mh.clock.now()
+    ctx = {"page": MessagePage([row], None), "fmt_date": lambda d: format_date(d, now), **extra}
+    return render(request, "inbox/_rows.html", ctx)
+
+
+@router.post("/ui/inbox/messages/{message_id}/delete", response_class=HTMLResponse)
+def delete_row(message_id: int, request: Request, db: DbSession) -> HTMLResponse:
+    """Delete one message from its row (to Trash; in Trash, for good). The answer replaces
+    just that row: a short "Deleted" line with Undo, or the row again with the error."""
+    row = MailService(db).get_message(_scope(db), message_id)  # NotFound outside the scope
+    result = request.app.state.mh.actions.bulk([message_id], "delete")
+    failed = [a.error for a in result.errors]
+    if failed or message_id not in result.applied:
+        db.expire_all()
+        return _one_row(request, db, message_id, row_error=failed[0] if failed else "Not deleted.")
+    forever = row.folder_role == "trash"
+    ctx = {"row": row, "forever": forever}
+    return render(request, "inbox/_deleted_row.html", ctx)
+
+
+@router.post("/ui/inbox/messages/{message_id}/undo-delete", response_class=HTMLResponse)
+async def undo_delete_row(message_id: int, request: Request, db: DbSession) -> HTMLResponse:
+    form = parse_qs((await request.body()).decode("utf-8", "replace"))
+    try:
+        folder_id = int(form.get("folder_id", [""])[-1])
+    except ValueError as exc:
+        raise ValidationError("folder_id is required") from exc
+    try:
+        request.app.state.mh.actions.undo_delete(message_id, folder_id)
+    except MailhubError as exc:
+        return render(
+            request,
+            "inbox/_deleted_row.html",
+            {"row": None, "message_id": message_id, "folder_id": folder_id, "error": str(exc)},
+        )
+    db.expire_all()
+    return _one_row(request, db, message_id)
+
+
+@router.get("/ui/inbox/gone", response_class=HTMLResponse)
+def gone() -> HTMLResponse:
+    """An empty answer: the "Deleted / Undo" line asks for it when its time is up, and
+    removes itself (hx-swap="delete")."""
+    return HTMLResponse("")

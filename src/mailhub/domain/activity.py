@@ -39,6 +39,7 @@ LABELS: dict[str, str] = {
     "untag": "Untagged",
     "archive": "Archived",
     "delete": "Deleted",
+    "undo_delete": "Undo delete",
     "move": "Moved",
     "account_added": "Added",
     "account_removed": "Removed",

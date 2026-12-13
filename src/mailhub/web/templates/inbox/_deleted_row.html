@@ -1,0 +1,25 @@
+{# Replaces one row after its delete icon was used (or after a failed Undo). It goes away by
+   itself after a while (hx-swap="delete"); the list itself is not reloaded. #}
+{% if row %}{% set subject = row.subject or '(no subject)' %}
+<div role="row" class="deleted-row" data-deleted-id="{{ row.id }}">
+  <div role="gridcell" class="deleted-note">
+    <span role="status">{% if forever %}Deleted for good: {% else %}Moved to Trash: {% endif %}<span class="deleted-subject">{{ subject }}</span></span>
+    {% if not forever %}
+    <button type="button" class="link deleted-undo" data-undo-delete
+            hx-post="/ui/inbox/messages/{{ row.id }}/undo-delete" hx-vals='{"folder_id": {{ row.folder_id }}}'
+            hx-target="closest .deleted-row" hx-swap="outerHTML">Undo</button>
+    {% endif %}
+    <span hidden hx-get="/ui/inbox/gone" hx-trigger="load delay:10s" hx-target="closest .deleted-row" hx-swap="delete"></span>
+  </div>
+</div>
+{% else %}
+<div role="row" class="deleted-row" data-deleted-id="{{ message_id }}">
+  <div role="gridcell" class="deleted-note">
+    <span role="alert">{{ error }}</span>
+    <button type="button" class="link deleted-undo" data-undo-delete
+            hx-post="/ui/inbox/messages/{{ message_id }}/undo-delete" hx-vals='{"folder_id": {{ folder_id }}}'
+            hx-target="closest .deleted-row" hx-swap="outerHTML">Try Undo again</button>
+    <span hidden hx-get="/ui/inbox/gone" hx-trigger="load delay:15s" hx-target="closest .deleted-row" hx-swap="delete"></span>
+  </div>
+</div>
+{% endif %}

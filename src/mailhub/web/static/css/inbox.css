@@ -73,3 +73,15 @@
 #message-list .list-title .refresh { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
 #message-list .refresh-status { font-size: 12px; color: var(--muted); padding-top: 4px; }
 #message-list .refresh-status:empty { display: none; }
+
+/* Quick delete on each row: shown on hover, focus and for the selected row. */
+.msg-row .row-actions { display: flex; flex-direction: column; align-items: center; padding: 6px 6px 0 0; gap: 4px; }
+.msg-row .row-delete { border: 0; background: transparent; color: var(--muted); padding: 4px; border-radius: var(--radius);
+  opacity: 0; cursor: pointer; line-height: 0; }
+.msg-row:hover .row-delete, .msg-row[aria-selected="true"] .row-delete, .msg-row .row-delete:focus-visible { opacity: 1; }
+.msg-row .row-delete:hover { color: var(--danger); background: var(--hover); }
+.msg-row .row-error { font-size: 11px; color: var(--danger); max-width: 10em; }
+@media (hover: none) { .msg-row .row-delete { opacity: 1; } }
+.deleted-row { border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--fg) 5%, var(--bg)); }
+.deleted-row .deleted-note { display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 13px; color: var(--muted); }
+.deleted-row .deleted-subject { color: var(--fg); }

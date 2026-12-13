@@ -195,3 +195,47 @@ def test_t_mail_01_list_reloads_on_mail_changed(page, live_app: LiveApp, two_acc
     )
     assert r.status_code == 200, r.text
     page.locator(f'#message-list .msg-row[data-message-id="{old_id}"] .icon.flag').wait_for()
+
+
+def test_t_mail_21_row_delete_icon_and_undo(  # type: ignore[no-untyped-def]
+    page, live_app: LiveApp, greenmail: GreenMail
+) -> None:
+    box = greenmail.new_mailbox()
+    with greenmail.imap(box) as c:
+        c.create("Trash")
+    now = datetime.now(UTC).replace(microsecond=0)
+    greenmail.append(box, _raw("Delete me", "Ann <ann@example.com>", now - timedelta(hours=1)))
+    greenmail.append(box, _raw("Stay here", "Bob <bob@example.com>", now - timedelta(hours=2)))
+    _add_account(live_app, box, "Work", "#e11d48")
+    _wait_for_messages(live_app, 2)
+    page.goto(f"{live_app.base_url}/")
+    page.wait_for_function("document.querySelectorAll('#message-list .msg-row').length === 2")
+    page.evaluate("document.getElementById('message-list').dataset.probe = 'same-list'")
+    row = page.locator("#message-list .msg-row", has_text="Delete me")
+    row.hover()
+    row.locator("[data-row-delete]").click()
+    note = page.locator("#message-list .deleted-row")
+    note.wait_for()
+    assert "Moved to Trash" in note.inner_text()
+    # Only the row changed: the list element is the same one, the other row untouched.
+    assert page.evaluate("document.getElementById('message-list').dataset.probe") == "same-list"
+    assert page.locator("#message-list .msg-row", has_text="Stay here").count() == 1
+
+    def on_server(folder: str) -> int:
+        return greenmail.count(box, folder)
+
+    # Undo (once more if the move was on the wire at that moment).
+    for _ in range(20):
+        undo = page.locator("#message-list .deleted-row [data-undo-delete]")
+        if undo.count() == 0:
+            break
+        undo.first.click()
+        page.wait_for_timeout(500)
+    page.wait_for_function(
+        "[...document.querySelectorAll('#message-list .msg-row')]"
+        ".some(r => r.textContent.includes('Delete me'))"
+    )
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and on_server("INBOX") != 2:
+        time.sleep(0.3)
+    assert on_server("INBOX") == 2 and on_server("Trash") == 0
