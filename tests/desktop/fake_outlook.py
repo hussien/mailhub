@@ -81,6 +81,8 @@ function render(convs) {{
     row.setAttribute("aria-label",
       (c.UnreadCount ? "Unread " : "") + c.UniqueSenders[0] + " " + c.ConversationTopic);
     row.textContent = c.ConversationTopic;
+    // Like Outlook: clicking a row opens its conversation in the reading pane.
+    row.addEventListener("click", () => openItem(c.ConversationId.Id));
     list.appendChild(row);
   }}
 }}
@@ -98,13 +100,14 @@ function page() {{
     busy = false;
   }});
 }}
-function openItem() {{
+function openItem(id) {{
   const xhr = new XMLHttpRequest();
   xhr.open("POST", "/owa/service.svc?action=GetConversationItems");
   xhr.setRequestHeader("Content-Type", "application/json");
   xhr.onload = () => {{
     const conv = JSON.parse(xhr.responseText).Body.ResponseMessages.Items[0].Conversation;
     const pane = document.getElementById("pane");
+    pane.textContent = "";
     for (const node of conv.ConversationNodes) for (const item of node.Items) {{
       const div = document.createElement("div");
       div.setAttribute("aria-label", "Message body");
@@ -113,7 +116,7 @@ function openItem() {{
     }}
   }};
   xhr.send(JSON.stringify({{__type: "GetConversationItemsJsonRequest:#Exchange",
-    Body: {{ItemId: OPEN}}}}));
+    Body: {{ItemId: id}}}}));
 }}
 if (MODE === "json" || MODE === "moved") {{
   document.getElementById("list").addEventListener("scroll", (e) => {{
@@ -121,7 +124,7 @@ if (MODE === "json" || MODE === "moved") {{
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 5) page();
   }});
   page();
-  if (OPEN) openItem();
+  if (OPEN) openItem(OPEN);
 }}
 </script></body></html>"""
 
@@ -264,6 +267,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(302, b"", "text/html", extra)
             return
         open_id = unquote(path.split("/id/", 1)[1]) if "/id/" in path else None
+        if (
+            open_id
+            and not srv.url_opens_conversations
+            and srv.find(open_id, items_only=True) is None
+        ):
+            # Like Outlook: an address with a conversation id goes back to the mail start page.
+            extra["Location"] = "/mail/inbox"
+            self._send(302, b"", "text/html", extra)
+            return
         rows = pane = ""
         if srv.mail_mode == "dom":
             rows = "".join(
@@ -373,10 +385,14 @@ class FakeOutlookServer(ThreadingHTTPServer):
         self.page_size = 25
         self.items_from_page = False  # opened messages shown without GetConversationItems
         self.list_item_ids = True  # False: like Outlook's list, no ItemIds (open by conversation)
+        # False: like Outlook, /mail/inbox/id/<conversation id> does not open the conversation.
+        self.url_opens_conversations = True
 
-    def find(self, item_id: str) -> tuple[FakeConversation, FakeItem] | None:
+    def find(
+        self, item_id: str, *, items_only: bool = False
+    ) -> tuple[FakeConversation, FakeItem] | None:
         for c in self.conversations:
-            if c.id == item_id:  # Outlook opens a conversation by its id too
+            if c.id == item_id and not items_only:  # GetConversationItems takes a conversation
                 return c, c.last
             for i in c.items:
                 if i.id == item_id:

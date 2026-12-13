@@ -66,6 +66,32 @@
     return el ? JSON.stringify({ html: el.innerHTML.slice(0, 2000000) }) : "";
   };
 
+  // Open one conversation in the reading pane by clicking its row in the message list, as a
+  // person would (Outlook does not open a conversation from an address with its id).
+  // Answers "opened", "missing" (no such row on the page yet) or "nolist".
+  window.__mailhubCollectorOpenRow = (convid) => {
+    if (!active()) return "nolist";
+    if (!listbox()) return "nolist";
+    let row = null;
+    for (const el of document.querySelectorAll('[role="option"][data-convid]')) {
+      if (el.getAttribute("data-convid") === convid) {
+        row = el;
+        break;
+      }
+    }
+    if (!row) return "missing";
+    row.scrollIntoView({ block: "center" });
+    const box = row.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, view: window, button: 0,
+                 clientX: box.left + Math.min(40, box.width / 2), clientY: box.top + box.height / 2 };
+    row.dispatchEvent(new PointerEvent("pointerdown", { ...at, pointerType: "mouse", isPrimary: true }));
+    row.dispatchEvent(new MouseEvent("mousedown", at));
+    row.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "mouse", isPrimary: true }));
+    row.dispatchEvent(new MouseEvent("mouseup", at));
+    row.dispatchEvent(new MouseEvent("click", at));
+    return "opened";
+  };
+
   // Scroll the message list down, so the page loads older conversations.
   window.__mailhubCollectorScroll = () => {
     if (!active()) return false;

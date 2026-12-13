@@ -52,7 +52,7 @@ from mailhub.desktop.collect_plan import (
     site_hosts,
 )
 from mailhub.desktop.shell import WebPage, _delete_now
-from mailhub.domain.web_mail import MAX_BATCH, collect_base, folder_url, item_url
+from mailhub.domain.web_mail import CONV_PREFIX, MAX_BATCH, collect_base, folder_url, item_url
 
 if TYPE_CHECKING:
     from mailhub.desktop.shell import WebAccountView
@@ -80,7 +80,8 @@ class CollectorTimings:
     quiet: float = 3.0  # no new listing data for this long after the page loaded: done
     json_timeout: float = 30.0  # no data at all for this long: read the page instead
     load_timeout: float = 60.0
-    item_timeout: float = 8.0
+    item_timeout: float = 20.0  # Outlook can take a while to show an opened message
+    row_timeout: float = 45.0  # for the message list to show a conversation's row
     item_quiet: float = 1.0
     item_pause: float = 1.5  # between two opened messages
     poll: float = 0.25
@@ -488,45 +489,112 @@ class WebCollector(QObject):
                     need.insert(0, item)
                     continue
             opened += 1
-            mark = len(self._captures)
-            yield self._load(item_url(self.base, FOLDER, item.open_id))
-            if self._off_site():
-                self._status(False, STATUS_SIGN_IN)
-                return
-            yield from self._wait("items", self.t.item_timeout, self.t.item_quiet, after=mark)
-            captures = [c for _, c in self._captures[mark:] if c.kind == "items"]
-            folder_ids = self._folder_ids.get(item.remote_id, ())
-            records = item_records(captures, item, folder_ids, self.account.email)
-            if any(r.has_body for r in records):
-                for i in range(0, len(records), MAX_BATCH):
-                    chunk = [r.message for r in records[i : i + MAX_BATCH]]
-                    if (yield self._post(collected, batch(chunk, "json", None))) is None:
-                        return
-                continue
             known = self._known.get(item.remote_id)
-            html = _json(
-                (yield self._js("window.__mailhubCollectorBody && __mailhubCollectorBody()"))
-            ).get("html")
-            if known is not None and isinstance(html, str) and html.strip():
-                if (yield self._post(collected, page_body_batch(known, html))) is None:
+            conv = self._conversation_id(item, known)
+            # Outlook opens a message from an address with its item id, but not a conversation
+            # from its id: those are opened by clicking their row in the list, as a person would.
+            ways = ["url", "row"] if item.open_id != conv else ["row"]
+            if conv is None:
+                ways = ["url"]
+            tried: list[str] = []
+            done = False
+            for way in ways:
+                result = yield from self._open(item, conv, way, known)
+                if result is None:  # off the site (signed out)
+                    self._status(False, STATUS_SIGN_IN)
                     return
+                posted, why = result
+                if posted is None:  # the server did not take it
+                    return
+                if posted:
+                    done = True
+                    break
+                tried.append(why)
+            if done:
                 continue
             self._failed[item.remote_id] += 1
             if urgent or self._failed[item.remote_id] >= 2:
                 # Tell the reader (and the person) why, with what the page showed.
-                seen = len(captures)
-                why = (
-                    f"Outlook answered but its reply had no text for this message ({seen})"
-                    if captures
-                    else "the message did not open in Outlook"
-                )
-                detail = yield from self._diagnose(why)
+                detail = yield from self._diagnose("; ".join(tried))
                 self._poster(
                     "POST",
                     f"/api/v1/web-accounts/{self.account.id}/item-failed",
                     {"remote_id": item.remote_id, "detail": detail},
                     lambda _: None,
                 )
+
+    @staticmethod
+    def _conversation_id(item: NeedItem, known: Record | None) -> str | None:
+        if item.remote_id.startswith(CONV_PREFIX):
+            return item.remote_id[len(CONV_PREFIX) :] or None
+        cid = known.message.get("conversation_id") if known is not None else None
+        return cid if isinstance(cid, str) and cid else None
+
+    def _open_row(self, conv: str) -> Generator[Waiter, Any, str]:
+        """Click the conversation's row in the message list. Says what happened."""
+        call = f"window.__mailhubCollectorOpenRow && __mailhubCollectorOpenRow({json.dumps(conv)})"
+        answer = yield self._js(call)
+        if answer == "opened":
+            return "opened"
+        if answer != "missing":  # not on the list page: open it
+            yield self._load(folder_url(self.base, FOLDER))
+            if self._off_site():
+                return "offsite"
+            self._follow_redirect()
+        start = time.monotonic()
+        scrolls = 0
+        while time.monotonic() - start < self.t.row_timeout:
+            answer = yield self._js(call)
+            if answer == "opened":
+                return "opened"
+            if answer == "missing" and scrolls < self.t.backfill_scrolls:
+                # Older mail: the row may only show after scrolling the list.
+                moved = yield self._js(
+                    "window.__mailhubCollectorScroll && __mailhubCollectorScroll()"
+                )
+                scrolls += 1 if moved else 0
+            yield self._sleep(max(self.t.poll, 0.5))
+        return "missing"
+
+    def _open(
+        self, item: NeedItem, conv: str | None, way: str, known: Record | None
+    ) -> Generator[Waiter, Any, tuple[bool | None, str] | None]:
+        """Open one message in the page and post its text. ``None`` when off the site; else
+        (posted, why not): posted is None when the server did not take the batch."""
+        collected = f"/api/v1/web-accounts/{self.account.id}/collected"
+        mark = len(self._captures)
+        if way == "row" and conv is not None:
+            state = yield from self._open_row(conv)
+            if state == "offsite":
+                return None
+            if state != "opened":
+                return False, "its row was not in Outlook's message list"
+            failed = "Outlook did not show the message after its row was clicked"
+        else:
+            yield self._load(item_url(self.base, FOLDER, item.open_id))
+            failed = "the message did not open in Outlook from its address"
+        if self._off_site():
+            return None
+        yield from self._wait("items", self.t.item_timeout, self.t.item_quiet, after=mark)
+        captures = [c for _, c in self._captures[mark:] if c.kind == "items"]
+        folder_ids = self._folder_ids.get(item.remote_id, ())
+        records = item_records(captures, item, folder_ids, self.account.email)
+        if any(r.has_body for r in records):
+            for i in range(0, len(records), MAX_BATCH):
+                chunk = [r.message for r in records[i : i + MAX_BATCH]]
+                if (yield self._post(collected, batch(chunk, "json", None))) is None:
+                    return None, ""
+            return True, ""
+        html = _json(
+            (yield self._js("window.__mailhubCollectorBody && __mailhubCollectorBody()"))
+        ).get("html")
+        if known is not None and isinstance(html, str) and html.strip():
+            if (yield self._post(collected, page_body_batch(known, html))) is None:
+                return None, ""
+            return True, ""
+        if captures:
+            return False, f"Outlook answered but its reply had no text for this message ({way})"
+        return False, failed
 
 
 def _json(raw: Any) -> dict[str, Any]:

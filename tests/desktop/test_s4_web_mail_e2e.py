@@ -74,9 +74,11 @@ def test_t_web_50_collect_refresh_and_open_in_outlook(desktop: Desktop) -> None:
 
 
 def test_t_web_51_opening_a_grey_row_fetches_its_text_now(desktop: Desktop) -> None:
-    """Outlook's list gives no item ids (only conversation ids), and the periodic round has not
-    reached the message: opening it in the reader gets its text right away."""
+    """Outlook's list gives no item ids (only conversation ids), an address with a conversation
+    id does not open it, and the periodic round has not reached the message: opening it in the
+    reader gets its text right away, by clicking its row in the collector's Outlook page."""
     desktop.fake.list_item_ids = False
+    desktop.fake.url_opens_conversations = False  # like Outlook: opened by clicking its row
     wid = desktop.add_web("Concordia")
     slow = replace(FAST, item_pause=30.0)  # the round itself would take very long
     desktop.open_window(collector_timings=slow)
@@ -105,5 +107,5 @@ def test_t_web_51_opening_a_grey_row_fetches_its_text_now(desktop: Desktop) -> N
         60,
         "the message text in the reader",
     )
-    assert any(n.endswith("/id/CONV3") for n in c.navigations)
+    assert not any(n.endswith("/id/CONV3") for n in c.navigations)  # its row was clicked
     assert any(m.body_fetched for m in _rows(desktop, wid).values() if m.thread_key == "owa:CONV3")
