@@ -1,0 +1,54 @@
+{# Tag management (TAG-1). Swapped whole; hx-disinherit keeps each form's own target. #}
+{% from "tags/_chips.html" import chip %}
+{% from "tags/_palette.html" import palette_choice with context %}
+<section id="tag-manager" class="tag-manager" aria-labelledby="tag-manager-title" hx-disinherit="*">
+  <h2 id="tag-manager-title">Tags</h2>
+  <p class="tag-manager-hint">Tags stay on this computer: they are not sent to your mail servers.
+    A tag marks one message, not the whole conversation.</p>
+  {% if notice %}<div class="banner ok" role="status">{{ notice }}</div>{% endif %}
+  {% for e in errors %}<div class="banner error" role="alert">{{ e }}</div>{% endfor %}
+
+  <form class="tag-create" hx-post="/ui/tags" hx-target="#tag-manager" hx-swap="outerHTML">
+    <h3>New tag</h3>
+    <label>Name <input type="text" name="name" maxlength="50" required autocomplete="off" value="{{ draft_name }}"></label>
+    {{ palette_choice(default_color) }}
+    <button type="submit" class="primary">Create tag</button>
+  </form>
+
+  <h3>Your tags</h3>
+  {% if tags %}
+  <ul class="tag-list" role="list">
+    {% for t in tags %}
+    <li class="tag-item" data-tag-id="{{ t.id }}">
+      <div class="tag-item-head">
+        {{ chip(t) }}
+        <span class="tag-usage">used on {{ t.count }} message{{ '' if t.count == 1 else 's' }}</span>
+      </div>
+      <form class="tag-edit" hx-post="/ui/tags/{{ t.id }}" hx-target="#tag-manager" hx-swap="outerHTML">
+        <label>Name <input type="text" name="name" maxlength="50" required autocomplete="off" value="{{ t.name }}"
+                           aria-label="Name of tag {{ t.name }}"></label>
+        {{ palette_choice(t.css_color) }}
+        <button type="submit">Save</button>
+        <button type="button" class="tag-delete" hx-get="/ui/tags/{{ t.id }}/delete" hx-target="#tag-manager" hx-swap="outerHTML">Delete…</button>
+      </form>
+      {% if confirm and confirm.id == t.id %}
+      <div class="tag-confirm" role="alertdialog" aria-labelledby="tag-confirm-{{ t.id }}">
+        <p id="tag-confirm-{{ t.id }}">
+          {% if confirm.count %}“{{ t.name }}” is used on {{ confirm.count }} message{{ '' if confirm.count == 1 else 's' }}.
+          Deleting it removes it from all of them; the messages themselves stay as they are.
+          {% else %}“{{ t.name }}” is not used on any message.{% endif %}
+        </p>
+        <form hx-post="/ui/tags/{{ t.id }}/delete" hx-target="#tag-manager" hx-swap="outerHTML">
+          <input type="hidden" name="confirm" value="{{ confirm.count }}">
+          <button type="submit" class="danger">Delete “{{ t.name }}”</button>
+          <button type="button" hx-get="/ui/tags/manager" hx-target="#tag-manager" hx-swap="outerHTML">Cancel</button>
+        </form>
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">No tags yet. Create one above, or from a message with its “Tag” button.</p>
+  {% endif %}
+</section>

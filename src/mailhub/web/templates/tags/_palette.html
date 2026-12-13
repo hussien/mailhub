@@ -1,0 +1,20 @@
+{# Colour choice: the palette as radio buttons (name + swatch for screen readers and eyes). #}
+{% macro palette_choice(current) -%}
+<fieldset class="tag-palette">
+  <legend>Colour</legend>
+  {% for c, label in palette %}
+  <label class="tag-swatch-choice" title="{{ label }}">
+    <input type="radio" name="color" value="{{ c }}"{% if c == current %} checked{% endif %}>
+    <span class="tag-swatch" style="background: {{ c }}" aria-hidden="true"></span>
+    <span class="visually-hidden">{{ label }}</span>
+  </label>
+  {% endfor %}
+  {% if current and current not in palette_colors %}
+  <label class="tag-swatch-choice" title="Current colour">
+    <input type="radio" name="color" value="{{ current }}" checked>
+    <span class="tag-swatch" style="background: {{ current }}" aria-hidden="true"></span>
+    <span class="visually-hidden">Current colour {{ current }}</span>
+  </label>
+  {% endif %}
+</fieldset>
+{%- endmacro %}

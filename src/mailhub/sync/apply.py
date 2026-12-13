@@ -15,6 +15,7 @@ from mailhub.domain.mime import parse_message
 from mailhub.providers.base import ChangeSet
 from mailhub.storage import fts
 from mailhub.storage.models import Folder, Message, OperationStatus, PendingOperation
+from mailhub.storage.tagkeep import restore_tags, retain_tags
 
 PENDING_PREFIX = "pending:"
 
@@ -61,6 +62,7 @@ def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) ->
     stats = ApplyStats()
     gen = cs.generation
     pending = _locally_pending(s, folder)
+    inserted: list[Message] = []
 
     rows = s.scalars(select(Message).where(Message.folder_id == folder.id)).all()
     by_remote = {m.remote_id: m for m in rows}
@@ -120,7 +122,10 @@ def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) ->
             recipients=f"{new_row.to_addrs} {new_row.cc_addrs}".strip(),
         )
         by_remote[rm.remote_id] = new_row
+        inserted.append(new_row)
         stats.inserted += 1
+    if inserted:  # tags parked when this message was removed earlier (TAG-4)
+        restore_tags(s, inserted, now)
 
     for rid, flags in cs.flags.items():
         row = by_remote.get(rid)
@@ -147,6 +152,7 @@ def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) ->
             if not m.remote_id.startswith(PENDING_PREFIX)
         )
     if doomed:
+        retain_tags(s, doomed, now)
         fts.delete_messages(s, doomed)
         s.execute(delete(Message).where(Message.id.in_(doomed)))
         stats.deleted += len(doomed)
@@ -155,9 +161,10 @@ def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) ->
     return stats
 
 
-def remove_folder_messages(s: Session, folder: Folder) -> int:
+def remove_folder_messages(s: Session, folder: Folder, now: datetime) -> int:
     ids = list(s.scalars(select(Message.id).where(Message.folder_id == folder.id)).all())
     if ids:
+        retain_tags(s, ids, now)
         fts.delete_messages(s, ids)
         s.execute(delete(Message).where(Message.id.in_(ids)))
     return len(ids)

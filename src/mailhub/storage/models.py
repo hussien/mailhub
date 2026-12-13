@@ -249,3 +249,18 @@ class MessageTag(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
     __table_args__ = (Index("ix_message_tag_tag", "tag_id", "message_id"),)
+
+
+class TagRetained(Base):
+    """Tags of a message row that sync or a delete removed, kept by Message-ID so they are put
+    back when the same message shows up again in that account (TAG-4: folder recreated on the
+    server, message moved by another client, deleted locally then seen again)."""
+
+    __tablename__ = "tag_retained"
+
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("account.id", ondelete="CASCADE"), primary_key=True
+    )
+    message_id_header: Mapped[str] = mapped_column(String(998), primary_key=True)
+    tag_id: Mapped[int] = mapped_column(ForeignKey("tag.id", ondelete="CASCADE"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())

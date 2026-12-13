@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from mailhub.domain.errors import NotFound, ValidationError
 from mailhub.domain.scope import AccountScope
+from mailhub.domain.tags import TagChip, parse_tag_ids
 from mailhub.services.mail import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
@@ -23,12 +24,15 @@ from mailhub.services.mail import (
     MessageRow,
 )
 from mailhub.services.mail_actions import MAX_BULK, BulkResult
+from mailhub.services.tags import TAG_ACTIONS, TagService
 from mailhub.storage.repos import SettingsRepo
 from mailhub.web.deps import DbSession
 
 router = APIRouter()
 
-BulkAction = Literal["archive", "delete", "mark_read", "mark_unread", "flag", "unflag"]
+BulkAction = Literal[
+    "archive", "delete", "mark_read", "mark_unread", "flag", "unflag", "tag", "untag"
+]
 
 
 def resolve_scope(db: DbSession, accounts: str | None) -> AccountScope:
@@ -36,6 +40,16 @@ def resolve_scope(db: DbSession, accounts: str | None) -> AccountScope:
         scope, _ = SettingsRepo(db).active_scope()
         return scope
     return AccountScope.parse(accounts)
+
+
+class TagChipOut(BaseModel):
+    id: int
+    name: str
+    color: str
+
+    @classmethod
+    def of(cls, t: TagChip) -> TagChipOut:
+        return cls(id=t.id, name=t.name, color=t.color)
 
 
 class MessageOut(BaseModel):
@@ -57,6 +71,7 @@ class MessageOut(BaseModel):
     is_read: bool
     is_flagged: bool
     has_attachments: bool
+    tags: list[TagChipOut] = []
 
     @classmethod
     def of(cls, r: MessageRow) -> MessageOut:
@@ -79,6 +94,7 @@ class MessageOut(BaseModel):
             is_read=r.is_read,
             is_flagged=r.is_flagged,
             has_attachments=r.has_attachments,
+            tags=[TagChipOut.of(t) for t in r.tags],
         )
 
 
@@ -95,6 +111,7 @@ class MessagePatch(BaseModel):
 class BulkIn(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=MAX_BULK)
     action: BulkAction
+    tag_id: int | None = None  # for "tag" / "untag"
 
 
 class BulkAccountOut(BaseModel):
@@ -182,6 +199,7 @@ def list_messages(
     unread: bool = False,
     flagged: bool = False,
     has_attachment: bool = False,
+    tags: Annotated[str | None, Query()] = None,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
 ) -> MessagePageOut:
@@ -189,7 +207,12 @@ def list_messages(
         resolve_scope(db, accounts),
         folder_role=folder or ("inbox" if folder_id is None else None),
         folder_id=folder_id,
-        filters=MessageFilters(unread=unread, flagged=flagged, has_attachment=has_attachment),
+        filters=MessageFilters(
+            unread=unread,
+            flagged=flagged,
+            has_attachment=has_attachment,
+            tag_ids=parse_tag_ids(tags),
+        ),
         cursor=cursor,
         limit=limit,
     )
@@ -234,7 +257,11 @@ def run_bulk(request: Request, ids: list[int], action: str) -> BulkResult:
 
 @router.post("/messages/bulk")
 def bulk(body: BulkIn, request: Request) -> BulkOut:
-    result = run_bulk(request, body.ids, body.action)
+    if body.action in TAG_ACTIONS:  # local only, no outbox (TAG-1)
+        mh = request.app.state.mh
+        result = TagService(mh.sessions, mh.clock, mh.bus).bulk(body.ids, body.action, body.tag_id)
+    else:
+        result = run_bulk(request, body.ids, body.action)
     if not result.accounts:
         raise NotFound("none of these messages exist")
     return BulkOut.of(result)

@@ -1,0 +1,12 @@
+{# Active tag filter in the list header: each chip removes itself from the filter. #}
+{% from "tags/_chips.html" import chip %}
+{% if active_tags %}
+<div class="tag-active-filter" role="group" aria-label="Tag filter: messages with all of these tags">
+  <span class="tag-active-label">Tagged:</span>
+  {% for t in active_tags %}
+  <button type="button" class="tag-filter-remove" data-tag-id="{{ t.id }}"
+          hx-get="{{ state.url(tags=state.tags_without(t.id)) }}" hx-target="#message-list" hx-swap="outerHTML"
+          aria-label="Remove tag filter {{ t.name }}">{{ chip(t) }}<span aria-hidden="true">×</span></button>
+  {% endfor %}
+</div>
+{% endif %}

@@ -1,0 +1,11 @@
+{# Tag chips. Names are autoescaped; colours come from validated #rrggbb (domain/tags.py).
+   aggregate: the tag is on some message of the conversation, not necessarily this one. #}
+{% macro chip(t, aggregate=False) -%}
+<span class="tag-chip{% if aggregate %} tag-chip-aggregate{% endif %}" data-tag-id="{{ t.id }}"
+      style="--tag-color: {{ t.css_color }}; --tag-text: {{ t.text_color }}" role="img"
+      aria-label="{{ 'Tag in this conversation' if aggregate else 'Tag' }}: {{ t.name }}"
+      title="{{ t.name }}{% if aggregate %} (in this conversation){% endif %}"><span class="tag-chip-name" dir="auto">{{ t.name }}</span></span>
+{%- endmacro %}
+{% macro chips(tags, aggregate=False) -%}
+{% for t in tags %}{{ chip(t, aggregate) }}{% endfor %}
+{%- endmacro %}

@@ -17,6 +17,7 @@ FORWARDED = {
     "op.failed",
     "account.needs_reauth",
     "account.removed",
+    "tags.changed",
 }
 
 

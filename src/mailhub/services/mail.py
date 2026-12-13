@@ -9,7 +9,7 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -18,8 +18,10 @@ from sqlalchemy.orm import Session
 
 from mailhub.domain.errors import NotFound, ValidationError
 from mailhub.domain.scope import AccountScope
+from mailhub.domain.tags import TagChip
 from mailhub.domain.threading import ThreadItem, normalize_subject, parse_ids, thread_of
-from mailhub.storage.models import Account, Folder, Message, MessageBody
+from mailhub.services.tags import tags_for
+from mailhub.storage.models import Account, Folder, Message, MessageBody, MessageTag
 
 ROLES: tuple[str, ...] = ("inbox", "sent", "drafts", "archive", "trash", "junk")
 ROLE_LABELS = {
@@ -47,6 +49,8 @@ class MessageFilters:
     unread: bool = False
     flagged: bool = False
     has_attachment: bool = False
+    # TAG-3: the message must carry ALL of these tags (an empty set means no tag filter).
+    tag_ids: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -72,6 +76,7 @@ class MessageRow:
     is_read: bool
     is_flagged: bool
     has_attachments: bool
+    tags: tuple[TagChip, ...] = ()  # tags on this exact message row (TAG-2)
 
     @property
     def sender_name(self) -> str:
@@ -205,6 +210,10 @@ class MailService:
             has_attachments=m.has_attachments,
         )
 
+    def _with_tags(self, rows: list[MessageRow]) -> list[MessageRow]:
+        found = tags_for(self.s, (r.id for r in rows))
+        return [replace(r, tags=tuple(found.get(r.id, ()))) for r in rows]
+
     def list_messages(
         self,
         scope: AccountScope,
@@ -235,13 +244,21 @@ class MailService:
             q = q.where(Message.is_flagged.is_(True))
         if f.has_attachment:
             q = q.where(Message.has_attachments.is_(True))
+        if f.tag_ids:
+            tagged = (
+                select(MessageTag.message_id)
+                .where(MessageTag.tag_id.in_(sorted(f.tag_ids)))
+                .group_by(MessageTag.message_id)
+                .having(func.count(MessageTag.tag_id) == len(f.tag_ids))
+            )
+            q = q.where(Message.id.in_(tagged))
         if cursor:
             when, last_id = decode_cursor(cursor)
             q = q.where(or_(Message.date < when, and_(Message.date == when, Message.id < last_id)))
         q = q.order_by(Message.date.desc(), Message.id.desc()).limit(limit + 1)
         rows = [self._to_row(r) for r in self.s.execute(q).all()]
         more = len(rows) > limit
-        rows = rows[:limit]
+        rows = self._with_tags(rows[:limit])
         nxt = encode_cursor(rows[-1].date, rows[-1].id) if more and rows else None
         return MessagePage(rows, nxt)
 
@@ -251,7 +268,7 @@ class MailService:
         ).first()
         if r is None:
             raise NotFound("message not found")
-        return self._to_row(r)
+        return self._with_tags([self._to_row(r)])[0]
 
     # -- folders ----------------------------------------------------------------------------
 
@@ -382,4 +399,4 @@ class MailService:
                 for x in self.s.execute(self._row_query().where(Message.id.in_(member_ids))).all()
             )
         }
-        return [rows[i] for i in member_ids if i in rows]
+        return self._with_tags([rows[i] for i in member_ids if i in rows])
