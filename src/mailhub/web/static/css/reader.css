@@ -8,7 +8,7 @@
 .reader-meta dt { color: var(--muted); }
 .reader-meta dd { margin: 0; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .reader-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.reader-flag[aria-pressed="true"] { border-color: #d29922; color: #d29922; }
+.reader-flag[aria-pressed="true"] { border-color: var(--danger); color: var(--danger); }
 .reader-thread h3 { font-size: 13px; margin: 0 0 4px; color: var(--muted); }
 .reader-thread ol { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .reader-thread li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }

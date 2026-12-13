@@ -8,10 +8,10 @@
 .picker-list label { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: var(--radius); cursor: pointer; }
 .picker-list label:hover { background: var(--sel); }
 .picker-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.picker-state { color: #cf222e; font-weight: 700; }
+.picker-state { color: var(--danger); font-weight: 700; }
 .unread { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .unread:not(:empty) { color: var(--fg); font-weight: 600; }
-.picker-hint { color: #cf222e; margin: 4px 0 0; font-size: 12px; }
+.picker-hint { color: var(--danger); margin: 4px 0 0; font-size: 12px; }
 .picker-notice { border-radius: var(--radius); font-size: 12px; display: flex; gap: 6px; align-items: flex-start; }
 .picker-notice span { flex: 1; }
 .picker-groups { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -22,7 +22,7 @@
 .group-edit { display: flex; gap: 4px; margin-top: 4px; }
 .picker-foot { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 button.link { border: 0; padding: 0; color: var(--accent); text-decoration: underline; background: none; text-align: left; }
-button.danger { color: #cf222e; border-color: #cf222e; }
+button.danger { color: var(--danger); border-color: var(--danger); }
 .banner.ok { background: var(--sel); }
 
 .accounts-page { grid-column: 1 / -1; overflow: auto; padding: 16px 24px; max-width: 960px; }
@@ -32,12 +32,12 @@ button.danger { color: #cf222e; border-color: #cf222e; }
 .account-name { font-size: 16px; margin: 0; }
 .account-email { color: var(--muted); }
 .account-status { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin: 8px 0; font-size: 13px; color: var(--muted); }
-.last-error { flex-basis: 100%; margin: 0; color: #cf222e; }
+.last-error { flex-basis: 100%; margin: 0; color: var(--danger); }
 .state-badge { border-radius: 999px; padding: 1px 8px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); color: var(--fg); }
 .state-badge.state-syncing { background: var(--sel); }
-.state-badge.state-idle { background: #dafbe1; color: #1a7f37; }
+.state-badge.state-idle { background: var(--ok-bg); color: var(--ok); }
 .state-badge.state-paused { background: var(--warn-bg); }
-.state-badge.state-needs_reauth, .state-badge.state-error { background: var(--err-bg); color: #cf222e; }
+.state-badge.state-needs_reauth, .state-badge.state-error { background: var(--err-bg); color: var(--danger); }
 .account-settings { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; align-items: end; }
 .account-settings label { display: flex; flex-direction: column; gap: 2px; }
 .account-settings label.wide, .account-settings .help { grid-column: 1 / -1; }

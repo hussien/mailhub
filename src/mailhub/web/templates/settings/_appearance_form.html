@@ -1,0 +1,55 @@
+<form id="appearance-form" class="appearance-form" hx-post="/ui/settings/appearance"
+      hx-target="this" hx-swap="outerHTML" data-saved-preset="{{ current.preset }}">
+  {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+
+  <fieldset class="theme-choices">
+    <legend>Theme</legend>
+    {% for p in presets %}
+    <label class="theme-card" data-preset="{{ p.name }}">
+      <input type="radio" name="preset" value="{{ p.name }}"{% if current.preset == p.name %} checked{% endif %}>
+      <span class="theme-preview" aria-hidden="true">
+        <span class="tp-top" style="background: {{ p.colors.topbar_bg }}"></span>
+        <span class="tp-side" style="background: {{ p.colors.surface }}"></span>
+        <span class="tp-main" style="background: {{ p.colors.bg }}">
+          <span class="tp-line" style="background: {{ p.colors.fg }}"></span>
+          <span class="tp-line short" style="background: {{ p.colors.muted }}"></span>
+          <span class="tp-btn" style="background: {{ p.colors.accent }}"></span>
+        </span>
+      </span>
+      <span class="theme-name">{{ p.label }}{% if p.name == "light" %} <span class="muted">(default)</span>{% endif %}</span>
+      <span class="theme-desc muted">{{ p.description }}</span>
+    </label>
+    {% endfor %}
+    <label class="theme-card" data-preset="{{ system }}">
+      <input type="radio" name="preset" value="{{ system }}"{% if current.preset == system %} checked{% endif %}>
+      <span class="theme-preview theme-preview-system" aria-hidden="true"></span>
+      <span class="theme-name">Match my computer</span>
+      <span class="theme-desc muted">Light, or Dark when your system is in dark mode.</span>
+    </label>
+  </fieldset>
+
+  <fieldset class="theme-custom">
+    <legend>Custom colours</legend>
+    <label class="check"><input type="checkbox" name="use_custom" value="1"{% if current.custom %} checked{% endif %}>
+      Use my own colours on top of the chosen theme</label>
+    <div class="custom-grid">
+      {% for key, label, value, is_set in custom_fields %}
+      <label>{{ label }} <input type="color" name="custom_{{ key }}" value="{{ value }}" data-token="{{ key }}"></label>
+      {% endfor %}
+    </div>
+    <p class="muted small">Text on buttons and on the top bar is picked automatically so it stays readable.
+      Colours that would make text hard to read are refused.</p>
+  </fieldset>
+
+  <fieldset class="theme-font">
+    <legend>Text size</legend>
+    {% for f in font_sizes %}
+    <label class="check"><input type="radio" name="font_size" value="{{ f }}"{% if current.font_size == f %} checked{% endif %}> {{ f | replace("-", " ") | capitalize }}</label>
+    {% endfor %}
+  </fieldset>
+
+  <div class="form-actions">
+    <button type="submit" class="primary">Save</button>
+    <button type="button" class="link" hx-post="/ui/settings/appearance/reset" hx-swap="none">Reset to Light</button>
+  </div>
+</form>

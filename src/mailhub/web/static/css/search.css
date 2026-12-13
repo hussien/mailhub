@@ -26,8 +26,7 @@
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; unicode-bidi: plaintext; }
 .search-hit .subject-text { unicode-bidi: plaintext; }
 .search-hit .folder-name { grid-area: folder; color: var(--muted); font-size: 11px; white-space: nowrap; }
-.search-hit mark { background: #fff3a3; color: inherit; border-radius: 2px; padding: 0 1px; }
-@media (prefers-color-scheme: dark) { .search-hit mark { background: #6b5800; } }
+.search-hit mark { background: var(--mark-bg); color: inherit; border-radius: 2px; padding: 0 1px; }
 .server-results .server-title { margin: 0; padding: 8px; font-size: 13px; color: var(--muted);
   border-bottom: 1px solid var(--line); }
 .server-results .banner .reason { color: var(--muted); font-size: 12px; }

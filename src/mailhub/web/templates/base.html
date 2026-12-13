@@ -1,10 +1,13 @@
 <!doctype html>
-<html lang="en">
+{% set th = theme or {"preset": "light", "style": "", "scheme": "light"} %}
+<html lang="en" data-theme="{{ th.preset }}" style="color-scheme: {{ th.scheme }}; {{ th.style }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}mailhub{% endblock %}</title>
+  <link rel="stylesheet" href="/ui/theme.css">
   <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/settings.css">
   <link rel="stylesheet" href="/static/css/inbox.css">
   <link rel="stylesheet" href="/static/css/reader.css">
   <link rel="stylesheet" href="/static/css/compose.css">
@@ -19,6 +22,8 @@
   <script src="/static/js/notifications.js" defer></script>
   <script src="/static/js/search.js" defer></script>
   <script src="/static/js/tags.js" defer></script>
+  <script src="/static/js/theme.js" defer></script>
+  <script src="/static/js/panes.js" defer></script>
   <script src="/static/vendor/alpine-3.17.6.min.js" defer></script>
 </head>
 {# Every HTMX request carries the CSRF token (double-submit cookie, see web/security.py). #}
@@ -35,6 +40,7 @@
     {# Tag management entry (Sprint 3, tags group). #}
     <a class="topbar-link" href="/ui/tags">Tags</a>
     <a class="topbar-link" href="/ui/accounts">Accounts</a>
+    <a class="topbar-link" href="/ui/settings/appearance">Appearance</a>
   </header>
   <div class="layout">
     <nav class="sidebar" aria-label="Accounts and folders">

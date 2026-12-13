@@ -10,6 +10,8 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from mailhub.domain.theme import color_scheme, inline_style
+from mailhub.services.appearance import AppearanceService
 from mailhub.web.security import CSRF_COOKIE
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -31,5 +33,12 @@ def render(
         "is_htmx": is_htmx(request),
         "secret_warning": request.app.state.mh.secret_warning,
     }
+    if not ctx["is_htmx"]:
+        theme = AppearanceService(request.app.state.mh.sessions).get()
+        ctx["theme"] = {
+            "preset": theme.preset,
+            "style": inline_style(theme),
+            "scheme": color_scheme(theme),
+        }
     ctx.update(context or {})
     return templates.TemplateResponse(request, template, ctx, status_code=status_code)

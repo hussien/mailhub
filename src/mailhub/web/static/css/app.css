@@ -1,32 +1,48 @@
 /* mailhub base styles. Feature styles go in their own sections below, one per feature group. */
 :root {
-  --bg: #ffffff; --fg: #1f2328; --muted: #656d76; --line: #d0d7de; --accent: #0969da;
-  --sel: #ddf4ff; --warn-bg: #fff8c5; --err-bg: #ffebe9; --radius: 6px;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Arabic", sans-serif;
-  font-size: 14px; color: var(--fg); background: var(--bg);
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #30363d; --accent: #4493f8;
-          --sel: #121d2f; --warn-bg: #3b2e00; --err-bg: #3d1414; }
+  /* Colours come from /ui/theme.css (domain/theme.py); only layout values live here. */
+  --radius: 6px;
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", "Noto Sans Arabic", sans-serif;
+  font-size: var(--font-size, 14px); color: var(--fg); background: var(--bg);
 }
 * { box-sizing: border-box; }
-body { margin: 0; height: 100vh; display: flex; flex-direction: column; }
-.layout { flex: 1; display: grid; grid-template-columns: 240px 1fr; min-height: 0; }
-.sidebar { border-right: 1px solid var(--line); overflow: auto; padding: 8px; }
-.main { display: grid; grid-template-columns: minmax(320px, 2fr) 3fr; min-height: 0; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); }
+.layout { flex: 1; display: grid; grid-template-columns: var(--sidebar-w, 240px) 1fr; min-height: 0; position: relative; }
+.sidebar { border-right: 1px solid var(--line); overflow: auto; padding: 8px; background: var(--surface); }
+.main { display: grid; grid-template-columns: var(--list-w, minmax(320px, 2fr)) 3fr; min-height: 0; position: relative; min-width: 0; }
+.main > * { min-width: 0; }
 .banner { padding: 6px 12px; }
 .banner.warn { background: var(--warn-bg); }
 .banner.error { background: var(--err-bg); }
+.banner.ok { background: var(--ok-bg); }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input, select, textarea { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
 button, .btn { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius);
                background: transparent; color: inherit; cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary, .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .account-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
 
 /* Top bar (Sprint 3): brand, search, links. */
 .topbar { display: flex; align-items: center; gap: 1rem; padding: .4rem 1rem;
-  border-bottom: 1px solid var(--border, #ddd); }
+  background: var(--topbar-bg); color: var(--topbar-fg); border-bottom: 1px solid var(--line); }
 .topbar .brand { font-weight: 600; text-decoration: none; color: inherit; }
 .topbar-search { flex: 1; max-width: 36rem; }
-.topbar-search input { width: 100%; padding: .35rem .6rem; }
-.topbar-link { color: inherit; }
+.topbar-search input { width: 100%; padding: .35rem .6rem; border-color: transparent; border-radius: 4px; }
+.topbar a.topbar-link { color: inherit; }
+a.button { display: inline-block; padding: 5px 12px; border: 1px solid var(--line); border-radius: var(--radius);
+  text-decoration: none; }
+.topbar a.topbar-link { text-decoration: none; padding: 4px 6px; border-radius: 4px; }
+.topbar a.topbar-link:hover { text-decoration: underline; }
+
+/* Draggable pane dividers (static/js/panes.js). The handle sits over the column border. */
+.splitter { position: absolute; top: 0; bottom: 0; width: 8px; margin-left: -4px; cursor: col-resize;
+  z-index: 5; touch-action: none; background: transparent; }
+.splitter::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; }
+.splitter:hover::after, .splitter:focus-visible::after, .splitter.dragging::after { background: var(--accent); }
+.splitter:focus-visible { outline: none; }
+.splitter-sidebar { left: var(--sidebar-w, 240px); }
+.splitter-list { left: var(--list-px, 40%); }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing iframe { pointer-events: none; }
