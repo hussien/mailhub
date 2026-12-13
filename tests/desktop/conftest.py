@@ -22,19 +22,29 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox --disable-gpu")
 os.environ.setdefault("QT_LOGGING_RULES", "qt.webenginecontext.debug=false;qt.rhi.*=false")
 
-QtWidgets = pytest.importorskip("PySide6.QtWidgets", reason="PySide6 / Qt not loadable")
-pytest.importorskip("PySide6.QtWebEngineWidgets", reason="Qt WebEngine not loadable")
+if os.environ.get("MAILHUB_REQUIRE_DESKTOP") == "1":  # the CI desktop job: never skip
+    import PySide6.QtWebEngineWidgets  # noqa: F401
+    from PySide6 import QtWidgets
+else:
+    # exc_type=ImportError: a missing system library (e.g. libEGL.so.1 on a bare CI runner)
+    # raises ImportError, not ModuleNotFoundError, and must skip too.
+    QtWidgets = pytest.importorskip(
+        "PySide6.QtWidgets", reason="PySide6 / Qt not loadable", exc_type=ImportError
+    )
+    pytest.importorskip(
+        "PySide6.QtWebEngineWidgets", reason="Qt WebEngine not loadable", exc_type=ImportError
+    )
 
-from PySide6.QtCore import QPoint, QRect, Qt, QUrl  # noqa: E402
-from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWebEngineCore import QWebEnginePage  # noqa: E402
+from PySide6.QtCore import QPoint, QRect, Qt, QUrl
+from PySide6.QtTest import QTest
+from PySide6.QtWebEngineCore import QWebEnginePage
 
-from mailhub.config import Settings  # noqa: E402
-from mailhub.desktop.server import ServerThread  # noqa: E402
-from mailhub.desktop.shell import DesktopShell, WebAccountView  # noqa: E402
-from mailhub.security.secrets import EncryptedFileSecretStore  # noqa: E402
-from mailhub.web.app import create_app  # noqa: E402
-from tests.desktop.fake_outlook import FakeOutlookServer, fake_outlook  # noqa: E402
+from mailhub.config import Settings
+from mailhub.desktop.server import ServerThread
+from mailhub.desktop.shell import DesktopShell, WebAccountView
+from mailhub.security.secrets import EncryptedFileSecretStore
+from mailhub.web.app import create_app
+from tests.desktop.fake_outlook import FakeOutlookServer, fake_outlook
 
 pytestmark = pytest.mark.desktop
 TOKEN = "desktop-token-0123456789abcdef0123456789"

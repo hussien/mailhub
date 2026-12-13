@@ -98,4 +98,5 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           QTWEBENGINE_CHROMIUM_FLAGS: "--no-sandbox --disable-gpu"
+          MAILHUB_REQUIRE_DESKTOP: "1"
         run: uv run pytest -m desktop -v
