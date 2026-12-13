@@ -1,0 +1,87 @@
+{# Account picker (loaded into #account-picker). Reloads itself after account changes. #}
+<div class="picker"
+     hx-get="/ui/accounts/picker?changed=1"
+     hx-trigger="accounts-changed from:body, sse:account.removed"
+     hx-target="this" hx-swap="outerHTML"
+     x-data="{ blocked: false,
+               guard(e) {
+                 if (!this.$refs.form.querySelector('input[name=account_id]:checked')) {
+                   e.target.checked = true; e.stopPropagation(); this.blocked = true;
+                 } else { this.blocked = false; }
+               } }">
+  {% for n in notices %}
+  <div class="banner warn picker-notice" role="status" data-notice-id="{{ n.id }}">
+    <span>{{ n.message }}</span>
+    <button type="button" class="link" hx-post="/ui/accounts/notices/{{ n.id }}/dismiss">Dismiss</button>
+  </div>
+  {% endfor %}
+  {% if notice %}<div class="banner warn picker-notice" role="status" data-notice>{{ notice }}</div>{% endif %}
+
+  <div class="picker-head">
+    <h2 class="picker-title">Accounts</h2>
+    <button type="button" class="picker-all{% if scope_all %} active{% endif %}"
+            aria-pressed="{{ 'true' if scope_all else 'false' }}"
+            hx-post="/ui/accounts/scope" hx-vals='{"all": "1"}'>All accounts</button>
+  </div>
+
+  {% if accounts %}
+  <form class="picker-accounts" x-ref="form" hx-post="/ui/accounts/scope" hx-trigger="change">
+    <ul class="picker-list">
+      {% for a in accounts %}
+      <li data-account-id="{{ a.id }}" class="state-{{ a.state.value }}">
+        <label>
+          <input type="checkbox" name="account_id" value="{{ a.id }}"
+                 {% if a.id in selected %}checked{% endif %} @change="guard($event)">
+          <span class="account-dot" style="background: {{ a.color }}"></span>
+          <span class="picker-name">{{ a.display_name or a.email }}</span>
+          {% if a.state.value in ('error', 'needs_reauth') %}
+          <span class="picker-state" title="{{ state_labels[a.state.value] }}">!</span>
+          {% endif %}
+          <span class="unread" data-unread-for="{{ a.id }}"
+                aria-label="unread">{{ unread.get(a.id) or '' }}</span>
+        </label>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="picker-hint" x-show="blocked" x-cloak role="alert">Keep at least one account selected.</p>
+  </form>
+  {% else %}
+  <p class="empty">No accounts yet.</p>
+  {% endif %}
+
+  {% if groups %}
+  <div class="picker-groups" role="group" aria-label="Saved groups">
+    {% for g in groups %}
+    <button type="button" class="group-chip{% if g.active %} active{% endif %}" data-group="{{ g.name }}"
+            aria-pressed="{{ 'true' if g.active else 'false' }}"
+            hx-post="/ui/accounts/groups/{{ g.id }}/apply">{{ g.name }}</button>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if accounts %}
+  <form class="group-save" hx-post="/ui/accounts/groups">
+    <input name="name" required maxlength="100" placeholder="Group name" aria-label="New group name">
+    <button type="submit">Save as group</button>
+  </form>
+  {% endif %}
+
+  {% if groups %}
+  <details class="group-manage">
+    <summary>Manage groups</summary>
+    {% for g in groups %}
+    <form class="group-edit" hx-patch="/ui/accounts/groups/{{ g.id }}" data-group="{{ g.name }}">
+      <input name="name" value="{{ g.name }}" required maxlength="100" aria-label="Rename group {{ g.name }}">
+      <button type="submit">Rename</button>
+      <button type="button" class="danger" hx-delete="/ui/accounts/groups/{{ g.id }}"
+              hx-confirm="Delete the group “{{ g.name }}”? The accounts are not affected.">Delete</button>
+    </form>
+    {% endfor %}
+  </details>
+  {% endif %}
+
+  <div class="picker-foot">
+    <button type="button" class="link" data-notify-permission hidden>Enable desktop notifications</button>
+    <a href="/ui/accounts">Manage accounts</a>
+  </div>
+</div>

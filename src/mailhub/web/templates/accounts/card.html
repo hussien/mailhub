@@ -1,0 +1,55 @@
+<article class="account-card" id="account-{{ a.id }}" data-account-id="{{ a.id }}" x-data>
+  <header class="account-card-head">
+    <span class="account-dot" style="background: {{ a.color }}"></span>
+    <h2 class="account-name">{{ a.display_name }}</h2>
+    <span class="account-email">{{ a.email }}</span>
+  </header>
+  {% include "accounts/status.html" %}
+  {% if message %}<p class="banner ok" role="status">{{ message }}</p>{% endif %}
+  {% if error %}<p class="banner error" role="alert">{{ error }}</p>{% endif %}
+
+  <form class="account-settings" hx-post="/ui/accounts/{{ a.id }}/settings"
+        hx-target="closest .account-card" hx-swap="outerHTML">
+    <label>Name <input name="display_name" value="{{ a.display_name }}" maxlength="200"></label>
+    <label>Color <input type="color" name="color" value="{{ a.color }}"></label>
+    <label class="wide">Signature
+      <textarea name="signature" rows="4" maxlength="200000"
+                aria-describedby="sig-help-{{ a.id }}">{{ a.signature_html }}</textarea></label>
+    <small id="sig-help-{{ a.id }}" class="help">Plain text or simple formatting (bold, italic, links). Scripts, images and styles are removed.</small>
+    <label class="check"><input type="checkbox" name="notifications" value="1"
+           {% if a.notifications %}checked{% endif %}> Desktop notifications for new mail</label>
+    <button type="submit" class="primary">Save</button>
+  </form>
+
+  <div class="account-actions">
+    {% if a.state == 'paused' %}
+    <button type="button" hx-post="/ui/accounts/{{ a.id }}/resume"
+            hx-target="closest .account-card" hx-swap="outerHTML">Resume sync</button>
+    {% else %}
+    <button type="button" hx-post="/ui/accounts/{{ a.id }}/pause"
+            hx-target="closest .account-card" hx-swap="outerHTML">Pause sync</button>
+    {% endif %}
+    <details class="reauth"{% if a.state == 'needs_reauth' %} open{% endif %}>
+      <summary>Re-authenticate</summary>
+      <form hx-post="/ui/accounts/{{ a.id }}/reauth" hx-target="closest .account-card" hx-swap="outerHTML">
+        <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
+        <button type="submit">Sign in again</button>
+      </form>
+    </details>
+    <button type="button" class="danger" @click="$refs.confirm.showModal()">Remove…</button>
+  </div>
+
+  <dialog class="remove-dialog" x-ref="confirm" aria-labelledby="rm-title-{{ a.id }}">
+    <h3 id="rm-title-{{ a.id }}">Remove {{ a.display_name }}?</h3>
+    <p>This deletes from this computer: all downloaded mail and folders of {{ a.email }},
+      its drafts, its {{ a.pending_operations }} queued change(s) that were not sent yet,
+      and its stored password. Mail on the server is not touched.
+      The account is also taken out of your account selection and saved groups.</p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel">Cancel</button>
+      <button type="button" class="danger" data-confirm-remove
+              hx-delete="/ui/accounts/{{ a.id }}" hx-target="closest .account-card"
+              hx-swap="outerHTML">Remove account</button>
+    </form>
+  </dialog>
+</article>
