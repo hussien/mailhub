@@ -71,9 +71,10 @@
     <button type="button" class="reader-show-remote" hx-get="/ui/reader/{{ v.message_id }}?remote=1" hx-target="#reader">Show remote images</button>
   </div>
   {% endif %}
-  {# sandbox: no allow-scripts, no allow-same-origin. Popups only so links open in a new tab. #}
+  {# sandbox: never allow-scripts. allow-same-origin only so reader.js can measure the body and
+     size the frame (nothing inside can run). Popups only so links open in a new tab. #}
   <iframe class="reader-frame" title="Message body" referrerpolicy="no-referrer"
-          sandbox="allow-popups allow-popups-to-escape-sandbox"
+          sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
           src="/ui/reader/{{ v.message_id }}/frame{% if remote %}?remote=1{% endif %}"></iframe>
   {% else %}
   <div class="reader-text">

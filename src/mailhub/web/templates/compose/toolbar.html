@@ -1,0 +1,85 @@
+{# Formatting toolbar of the compose editor. Behaviour: static/js/editor.js. Buttons carry
+   aria-label (and aria-pressed when they toggle); arrow keys move between them. #}
+<div class="ed-toolbar" id="compose-toolbar" role="toolbar" aria-label="Formatting" aria-controls="compose-body">
+  <div class="ed-group">
+    <button type="button" class="ed-btn" data-ed="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled>↶</button>
+    <button type="button" class="ed-btn" data-ed="redo" aria-label="Redo" title="Redo (Ctrl+Y)" disabled>↷</button>
+  </div>
+  <div class="ed-group">
+    <select class="ed-select" data-ed="block" aria-label="Paragraph style" title="Paragraph style">
+      <option value="div">Paragraph</option>
+      <option value="h1">Heading 1</option>
+      <option value="h2">Heading 2</option>
+      <option value="h3">Heading 3</option>
+    </select>
+    <select class="ed-select" data-ed="size" aria-label="Text size" title="Text size">
+      <option value="12px">Small</option>
+      <option value="" selected>Normal</option>
+      <option value="18px">Large</option>
+      <option value="24px">Huge</option>
+    </select>
+  </div>
+  <div class="ed-group">
+    <button type="button" class="ed-btn" data-ed="bold" aria-label="Bold" aria-pressed="false" title="Bold (Ctrl+B)"><b>B</b></button>
+    <button type="button" class="ed-btn" data-ed="italic" aria-label="Italic" aria-pressed="false" title="Italic (Ctrl+I)"><i>I</i></button>
+    <button type="button" class="ed-btn" data-ed="underline" aria-label="Underline" aria-pressed="false" title="Underline (Ctrl+U)"><u>U</u></button>
+    <button type="button" class="ed-btn" data-ed="strike" aria-label="Strikethrough" aria-pressed="false" title="Strikethrough"><s>S</s></button>
+    <button type="button" class="ed-btn" data-ed="color" aria-label="Text colour" aria-haspopup="true" aria-expanded="false" title="Text colour"><span class="ed-a ed-a-color">A</span></button>
+    <button type="button" class="ed-btn" data-ed="highlight" aria-label="Highlight" aria-haspopup="true" aria-expanded="false" title="Highlight"><span class="ed-a ed-a-hl">A</span></button>
+    <button type="button" class="ed-btn" data-ed="clear" aria-label="Clear formatting" title="Clear formatting">T<sub>x</sub></button>
+  </div>
+  <div class="ed-group">
+    <button type="button" class="ed-btn" data-ed="ul" aria-label="Bulleted list" aria-pressed="false" title="Bulleted list">•≡</button>
+    <button type="button" class="ed-btn" data-ed="ol" aria-label="Numbered list" aria-pressed="false" title="Numbered list">1≡</button>
+    <button type="button" class="ed-btn" data-ed="outdent" aria-label="Decrease indent" title="Decrease indent">⇤</button>
+    <button type="button" class="ed-btn" data-ed="indent" aria-label="Increase indent" title="Increase indent">⇥</button>
+    <button type="button" class="ed-btn" data-ed="quote" aria-label="Quote" aria-pressed="false" title="Quote">❝</button>
+  </div>
+  <div class="ed-group">
+    <button type="button" class="ed-btn" data-ed="left" aria-label="Align left" aria-pressed="false" title="Align left">⫷</button>
+    <button type="button" class="ed-btn" data-ed="center" aria-label="Align centre" aria-pressed="false" title="Align centre">≡</button>
+    <button type="button" class="ed-btn" data-ed="right" aria-label="Align right" aria-pressed="false" title="Align right">⫸</button>
+    <button type="button" class="ed-btn ed-dir" data-ed="ltr" aria-label="Left-to-right paragraph" aria-pressed="false" title="Left-to-right paragraph">LTR</button>
+    <button type="button" class="ed-btn ed-dir" data-ed="rtl" aria-label="Right-to-left paragraph" aria-pressed="false" title="Right-to-left paragraph">RTL</button>
+  </div>
+  <div class="ed-group">
+    <button type="button" class="ed-btn" data-ed="link" aria-label="Link" aria-haspopup="true" aria-expanded="false" title="Link (Ctrl+K)">🔗</button>
+    <button type="button" class="ed-btn" data-ed="image" aria-label="Insert image" title="Insert image (or paste one)">🖼</button>
+    <button type="button" class="ed-btn" data-ed="table" aria-label="Insert table" aria-haspopup="true" aria-expanded="false" title="Insert table">▦</button>
+    <button type="button" class="ed-btn" data-ed="hr" aria-label="Horizontal line" title="Horizontal line">―</button>
+  </div>
+  <div class="ed-group ed-table-tools" hidden>
+    <button type="button" class="ed-btn" data-ed="row-add" aria-label="Add row below" title="Add row below">+row</button>
+    <button type="button" class="ed-btn" data-ed="col-add" aria-label="Add column after" title="Add column after">+col</button>
+    <button type="button" class="ed-btn" data-ed="row-del" aria-label="Delete row" title="Delete row">−row</button>
+    <button type="button" class="ed-btn" data-ed="col-del" aria-label="Delete column" title="Delete column">−col</button>
+  </div>
+  <div class="ed-group ed-end">
+    <button type="button" class="ed-btn ed-mode" data-ed="plain" aria-label="Plain text" aria-pressed="{{ 'true' if plain else 'false' }}" title="Write plain text (no formatting)">Plain text</button>
+  </div>
+  <input type="file" class="ed-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden tabindex="-1" aria-hidden="true">
+
+  <div class="ed-pop" data-pop="color" role="dialog" aria-label="Text colour" hidden>
+    {% for c in ["#1f2328", "#6e7781", "#cf222e", "#bc4c00", "#9a6700", "#1a7f37", "#0969da", "#8250df"] %}
+    <button type="button" class="ed-swatch" data-color="{{ c }}" style="background: {{ c }}" aria-label="Colour {{ c }}"></button>
+    {% endfor %}
+    <button type="button" class="ed-swatch-none" data-color="" aria-label="Default colour">Default</button>
+  </div>
+  <div class="ed-pop" data-pop="highlight" role="dialog" aria-label="Highlight colour" hidden>
+    {% for c in ["#fff8c5", "#ffebe9", "#dafbe1", "#ddf4ff", "#fbefff", "#ffd8b5"] %}
+    <button type="button" class="ed-swatch" data-color="{{ c }}" style="background: {{ c }}" aria-label="Highlight {{ c }}"></button>
+    {% endfor %}
+    <button type="button" class="ed-swatch-none" data-color="" aria-label="No highlight">None</button>
+  </div>
+  <div class="ed-pop ed-pop-form" data-pop="link" role="dialog" aria-label="Link" hidden>
+    <label>Address <input type="text" class="ed-link-url" placeholder="https://… or name@example.com" spellcheck="false"></label>
+    <span class="ed-link-error" role="alert"></span>
+    <button type="button" class="primary" data-ed-link="apply">Apply</button>
+    <button type="button" data-ed-link="remove">Remove link</button>
+  </div>
+  <div class="ed-pop ed-pop-form" data-pop="table" role="dialog" aria-label="Insert table" hidden>
+    <label>Rows <input type="number" class="ed-table-rows" min="1" max="50" value="2"></label>
+    <label>Columns <input type="number" class="ed-table-cols" min="1" max="20" value="2"></label>
+    <button type="button" class="primary" data-ed-table="insert">Insert</button>
+  </div>
+</div>

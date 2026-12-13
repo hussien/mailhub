@@ -4,6 +4,10 @@ The compose form renders into ``#reader``. ``compose.js`` autosaves it (every fe
 on blur) through ``POST /ui/compose/{draft_id}/save``, which answers JSON: the saved draft, or
 HTTP 409 with the server copy on a stale version. Send posts the whole form (save + send in one
 request); it is idempotent per draft, so a double click or a retry queues one message.
+
+The body is edited as HTML (``editor.js``, Squire): the form carries ``body_html`` and the
+server derives the text part. In "Plain text" mode the form carries ``body_text`` only. Inline
+images are uploaded on their own (``POST /ui/compose/{id}/images``) and referenced as ``cid:``.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from mailhub.domain.errors import ValidationError
 from mailhub.domain.recipients import split_address_field
+from mailhub.domain.richtext import text_to_html
 from mailhub.services.compose import ComposeService, DraftChanges, DraftConflict, DraftView
 from mailhub.web.api.drafts import compose_service, conflict_response
 from mailhub.web.templating import render
@@ -24,6 +29,13 @@ from mailhub.web.templating import render
 router = APIRouter(prefix="/ui/compose")
 
 MAX_FORM_BYTES = 6_000_000
+MAX_IMAGE_UPLOAD = 5 * 1024 * 1024
+# Inline images are served to the editor only: never scripts, never sniffed.
+IMAGE_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Cache-Control": "private, max-age=3600",
+    "X-Content-Type-Options": "nosniff",
+}
 
 
 async def _form(request: Request) -> dict[str, str]:
@@ -51,6 +63,7 @@ def _changes(form: dict[str, str]) -> tuple[int, DraftChanges]:
         bcc=field("bcc"),
         subject=form.get("subject"),
         body_text=form["body_text"].replace("\r\n", "\n") if "body_text" in form else None,
+        body_html=form.get("body_html"),
     )
 
 
@@ -65,6 +78,11 @@ def _context(svc: ComposeService, draft: DraftView) -> dict[str, Any]:
         "cc_text": ", ".join(draft.cc),
         "bcc_text": ", ".join(draft.bcc),
         "show_cc": bool(draft.cc or draft.bcc),
+        # The editor loads this (sanitized on save) HTML; plain drafts open in plain mode.
+        "editor_html": draft.body_html
+        if draft.body_html is not None
+        else text_to_html(draft.body_text),
+        "plain": draft.body_html is None,
     }
 
 
@@ -136,6 +154,27 @@ async def compose_send(draft_id: int, request: Request) -> HTMLResponse:
     )
     resp.headers["HX-Trigger"] = "draft-sent"
     return resp
+
+
+@router.post("/{draft_id}/images", response_model=None)
+async def compose_image_upload(draft_id: int, request: Request) -> JSONResponse:
+    """An image pasted, dropped or picked in the editor: the raw bytes, typed by the
+    Content-Type header. Answers its Content-ID and the URL the editor shows it from."""
+    data = await request.body()
+    if len(data) > MAX_IMAGE_UPLOAD:
+        raise ValidationError("images can be at most 5 MB each")
+    ctype = request.headers.get("content-type", "").split(";")[0]
+    name = request.headers.get("x-filename", "")
+    cid = compose_service(request).add_image(draft_id, ctype, data, name)
+    return JSONResponse(
+        {"cid": cid, "url": f"/ui/compose/{draft_id}/images/{cid}"}, status_code=201
+    )
+
+
+@router.get("/{draft_id}/images/{cid}")
+def compose_image(draft_id: int, cid: str, request: Request) -> Response:
+    ctype, data = compose_service(request).image(draft_id, cid)
+    return Response(data, media_type=ctype, headers=IMAGE_HEADERS)
 
 
 @router.post("/{draft_id}/discard", response_class=HTMLResponse)

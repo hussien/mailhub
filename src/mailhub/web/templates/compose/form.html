@@ -33,8 +33,16 @@
       <label for="compose-subject">Subject</label>
       <input id="compose-subject" name="subject" type="text" value="{{ draft.subject }}">
     </div>
-    {# The newline after the tag is required: HTML drops one leading newline in a textarea. #}
-    <textarea id="compose-body" name="body_text" rows="16" aria-label="Message">
+    {# Rich editor (static/js/editor.js, Squire). The HTML travels in the hidden body_html
+       field (sanitized by the server on every save); in plain mode body_text is sent instead.
+       The newline after each textarea tag is required: HTML drops one leading newline. #}
+    {% include "compose/toolbar.html" %}
+    <div id="compose-body" class="compose-editor{% if plain %} is-plain{% endif %}" role="textbox"
+         aria-multiline="true" aria-label="Message" contenteditable="true" spellcheck="true"
+         data-image-url="/ui/compose/{{ draft.id }}/images"{% if plain %} hidden{% endif %}></div>
+    <textarea id="compose-html" name="body_html" hidden{% if plain %} disabled{% endif %} aria-hidden="true" tabindex="-1">
+{{ editor_html }}</textarea>
+    <textarea id="compose-plain" class="compose-plain" name="body_text" rows="16" aria-label="Message (plain text)"{% if not plain %} hidden disabled{% endif %}>
 {{ draft.body_text }}</textarea>
   </form>
   {% include "compose/conflict.html" %}

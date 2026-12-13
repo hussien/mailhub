@@ -4,14 +4,24 @@
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
 <style>
-html { color-scheme: light; }
-body { margin: 12px; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Arabic", sans-serif;
+html { color-scheme: light; background: #ffffff; }
+body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Arabic", sans-serif;
        color: #1f2328; background: #ffffff; overflow-wrap: anywhere; }
+/* Wide content (tables, long lines) scrolls sideways inside the frame, never the whole page. */
+.mh-scroll { padding: 12px 16px; overflow-x: auto; overflow-y: hidden; }
+/* The reading pane sizes the frame to its content (static/js/reader.js), so no inner
+   vertical scrollbar once it is sized. */
+html.mh-sized, html.mh-sized body { overflow-y: hidden; }
 img { max-width: 100%; height: auto; }
-table { max-width: 100%; }
 pre { white-space: pre-wrap; }
+a { color: #0969da; }
+blockquote { margin: 0 0 0 0.8ex; padding-inline-start: 1ex; border-inline-start: 2px solid #d0d7de; color: #424a53; }
+details.mh-quoted > summary { cursor: pointer; display: inline-block; margin: 6px 0; padding: 0 8px; color: #57606a;
+       border: 1px solid #d0d7de; border-radius: 10px; font-size: 12px; list-style: none; }
+details.mh-quoted > summary::-webkit-details-marker { display: none; }
+details.mh-quoted[open] > summary { color: #57606a; }
 </style>
 <style>{{ body_css }}</style>
 </head>
-<body dir="auto">{{ body_html }}</body>
+<body dir="auto"><div class="mh-scroll">{{ body_html }}</div></body>
 </html>

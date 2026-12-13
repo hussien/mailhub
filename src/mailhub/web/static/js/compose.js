@@ -5,6 +5,7 @@
   let dirty = false;      // the form has changes the server has not seen
   let blocked = false;    // a conflict is showing: no autosave until the user picks a side
   let inflight = null;    // the running save, if any
+  let swapPending = false; // the From account changed: the server may swap the signature
 
   const $ = (id) => document.getElementById(id);
   const form = () => $("compose-form");
@@ -40,6 +41,9 @@
     const root = $("compose");
     if (!f || !root || blocked || !dirty) return;
     dirty = false;
+    if (window.mhEditor) window.mhEditor.sync();
+    const swap = swapPending;
+    swapPending = false;
     const sent = new URLSearchParams(new FormData(f));
     status("Saving…");
     inflight = (async () => {
@@ -56,8 +60,14 @@
           f.elements.version.value = data.version;
           // The server may swap the signature when the From account changes.
           const body = f.elements.body_text;
-          if (data.body_text !== undefined && body.value === sent.get("body_text")) {
+          if (sent.has("body_text") && data.body_text !== undefined &&
+              body.value === sent.get("body_text")) {
             body.value = data.body_text;
+          }
+          const html = f.elements.body_html;
+          if (swap && sent.has("body_html") && typeof data.body_html === "string" && window.mhEditor) {
+            window.mhEditor.sync();
+            if (html.value === sent.get("body_html")) window.mhEditor.setHTML(data.body_html);
           }
           status("Saved");
         } else if (resp.status === 409 && data.current) {
@@ -87,6 +97,7 @@
     const opt = e.target.selectedOptions[0];
     const sw = $("compose-swatch");
     if (opt && sw) sw.style.backgroundColor = opt.dataset.color || "";
+    swapPending = true;
     markDirty();
     save();
   });
@@ -120,6 +131,11 @@
       f.elements.bcc.value = (current.bcc || []).join(", ");
       f.elements.subject.value = current.subject || "";
       f.elements.body_text.value = current.body_text || "";
+      if (window.mhEditor && !window.mhEditor.isPlain()) {
+        const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        window.mhEditor.setHTML(typeof current.body_html === "string" ? current.body_html
+          : (current.body_text || "").split("\n").map((l) => `<div>${esc(l) || "<br>"}</div>`).join(""));
+      }
       dirty = false;
       status("Took the other copy");
     } else {
@@ -131,6 +147,7 @@
   // Send: make sure the last edits are saved first, and never send while in conflict.
   document.addEventListener("htmx:confirm", (e) => {
     if (!e.detail.elt || e.detail.elt.id !== "compose-send") return;
+    if (window.mhEditor) window.mhEditor.sync();
     if (blocked) {
       e.preventDefault();
       status("Resolve the conflict first");
