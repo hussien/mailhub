@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from mailhub.clock import Clock
 from mailhub.domain.errors import NotFound, ValidationError
 from mailhub.events import EventBus
-from mailhub.providers.imap_smtp.config import ImapSmtpConfig
+from mailhub.providers.imap_smtp.config import ImapSmtpConfig, normalize_password
 from mailhub.security.secrets import SecretStore, new_secret_ref
 from mailhub.storage import fts
 from mailhub.storage.models import (
@@ -204,6 +204,7 @@ class AccountService:
         start_sync: bool = True,
     ) -> int:
         """Test the connection first; on any failure nothing is stored (T-ACC-02)."""
+        password = normalize_password(config, password)
         await self._test(config, password)
         ref = new_secret_ref()
         self._secrets.set(ref, password)
@@ -288,6 +289,7 @@ class AccountService:
             a = self._get(s, account_id)
             config = ImapSmtpConfig.from_json(dict(a.config))
             ref = a.secret_ref
+        password = normalize_password(config, password)
         await self._test(config, password)
         self._secrets.set(ref, password)
         with self._sessions() as s, s.begin():

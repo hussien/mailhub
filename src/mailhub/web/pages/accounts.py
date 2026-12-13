@@ -55,7 +55,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "smtp_security": "ssl",
     },
     "outlook": {
-        "label": "Outlook.com / Microsoft 365 (IMAP)",
+        "label": "Outlook.com / Microsoft 365 (needs Microsoft sign-in, coming in Sprint 5)",
         "imap_host": "outlook.office365.com",
         "imap_port": 993,
         "imap_security": "ssl",

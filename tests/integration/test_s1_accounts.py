@@ -180,3 +180,15 @@ async def test_t_acc_07_remove_mid_sync(hub: Hub, greenmail: GreenMail, stop_eng
     assert hub.message_count() == 0
     assert hub.count("SELECT count(*) FROM folder") == 0
     assert hub.fts_rows() == 0
+
+
+async def test_t_acc_02_rejected_sign_in_shows_the_server_reason(
+    hub: Hub, greenmail: GreenMail
+) -> None:
+    box = greenmail.new_mailbox()
+    with pytest.raises(ValidationError) as info:
+        await hub.accounts.add_imap_account(box.config(), "wrong", start_sync=False)
+    msg = str(info.value)
+    assert msg.startswith("IMAP sign-in failed (server said: ")
+    assert "b'" not in msg
+    assert msg.endswith("Check the user name and password.")

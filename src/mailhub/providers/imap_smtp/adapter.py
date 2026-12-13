@@ -38,7 +38,7 @@ from mailhub.providers.base import (
     RemoteFolder,
     RemoteMessage,
 )
-from mailhub.providers.imap_smtp.config import ImapSmtpConfig
+from mailhub.providers.imap_smtp.config import ImapSmtpConfig, sign_in_hint
 
 T = TypeVar("T")
 PAGE_SIZE = 500
@@ -687,13 +687,34 @@ class ImapSmtpProvider:
                 yield ChangeHint(folder.remote_id)
 
 
+def _server_says(exc: BaseException) -> str:
+    """The server's own reason, cleaned up, e.g. ' (server said: Invalid credentials)'."""
+    cause: BaseException | None = exc.__cause__ or exc
+    raw: object = cause
+    if isinstance(cause, smtplib.SMTPAuthenticationError):
+        raw = cause.smtp_error
+    elif isinstance(cause, imaplib.IMAP4.error) and cause.args:
+        raw = cause.args[0]
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="replace")
+    text = " ".join(str(raw).split()).removeprefix("login rejected: ")
+    m = re.fullmatch(r"""b(['"])(.*)\1""", text)  # imaplib puts bytes reprs in its messages
+    if m:
+        text = m.group(2)
+    if not text:
+        return ""
+    return f" (server said: {text[:200]})"
+
+
 async def check_connection(config: ImapSmtpConfig, password: str) -> None:
     """Check IMAP login and SMTP reachability/login. Raises ValidationError with a clear reason."""
     provider = ImapSmtpProvider(config, password)
     try:
         await provider.connect()
     except AuthExpired as exc:
-        raise ValidationError("IMAP sign-in failed: check the user name and password") from exc
+        raise ValidationError(
+            f"IMAP sign-in failed{_server_says(exc)}. {sign_in_hint(config)}"
+        ) from exc
     except MailhubError as exc:
         raise ValidationError(
             f"Cannot reach the IMAP server {config.imap_host}:{config.imap_port} ({exc})"
@@ -708,7 +729,9 @@ async def check_connection(config: ImapSmtpConfig, password: str) -> None:
     try:
         await asyncio.to_thread(smtp_check)
     except smtplib.SMTPAuthenticationError as exc:
-        raise ValidationError("SMTP sign-in failed: check the user name and password") from exc
+        raise ValidationError(
+            f"SMTP sign-in failed{_server_says(exc)}. {sign_in_hint(config)}"
+        ) from exc
     except Exception as exc:
         raise ValidationError(
             f"Cannot reach the SMTP server {config.smtp_host}:{config.smtp_port} ({exc})"
