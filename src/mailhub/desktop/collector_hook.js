@@ -76,6 +76,10 @@
     }
   }
 
+  // Microsoft hosts the Outlook calendar page may also load its events from.
+  const CALENDAR_API_HOSTS = ["substrate.office.com", "outlook.office365.com", "graph.microsoft.com"];
+  const onCalendarPage = () => window.location.pathname.toLowerCase().indexOf("/calendar") >= 0;
+
   // -> {kind, offset} for a request worth watching, else null
   function describe(url, actionHeader, body) {
     let u;
@@ -84,7 +88,23 @@
     } catch (e) {
       return null;
     }
-    if (u.origin !== window.location.origin && SITE_HOSTS.indexOf(u.hostname.toLowerCase()) < 0) {
+    const host = u.hostname.toLowerCase();
+    const sameSite = u.origin === window.location.origin || SITE_HOSTS.indexOf(host) >= 0;
+    if (onCalendarPage()) {
+      // Which calendar requests the page makes (host and the start of the path, never the
+      // query), for the status when no event is found.
+      const parts = u.pathname.split("/").filter(Boolean).slice(0, 3).join("/");
+      note((sameSite ? "" : host) + "/" + parts);
+      const action = u.searchParams.get("action") || actionHeader || actionFromBody(body) || "";
+      if (sameSite && ACTIONS[action] === "events") return { kind: "events", offset: 0 };
+      if (sameSite || CALENDAR_API_HOSTS.indexOf(host) >= 0) {
+        // Any other answer of the calendar page: searched for events, which are added (an
+        // answer like this is not known to hold a whole month).
+        return { kind: "events", offset: 1 };
+      }
+      return null;
+    }
+    if (!sameSite) {
       return null;
     }
     const path = u.pathname.toLowerCase();
@@ -174,31 +194,70 @@
     };
   }
 
+  // A field in any letter case (Outlook's service.svc says "Start", its REST and GraphQL
+  // answers say "start").
+  function pick(o, ...names) {
+    for (const n of names) {
+      if (n in o) return o[n];
+      const lower = n.charAt(0).toLowerCase() + n.slice(1);
+      if (lower in o) return o[lower];
+    }
+    return undefined;
+  }
+
+  // A time as text: "2026-03-04T10:00:00-05:00", or {DateTime, TimeZone} ("UTC" gets a Z;
+  // other zones are left without one and read in the computer's time zone).
+  function when(v) {
+    let text = str(v);
+    let zone = "";
+    if (!text && v && typeof v === "object") {
+      text = str(pick(v, "DateTime"));
+      zone = str(pick(v, "TimeZone")) || "";
+    }
+    if (!text) return null;
+    text = text.replace(/(\.\d{3})\d+/, "$1"); // at most milliseconds
+    if (zone.toUpperCase() === "UTC" && !/(Z|[+-]\d\d:?\d\d)$/.test(text)) text += "Z";
+    return text;
+  }
+
   // A calendar event (an appointment or meeting, or one occurrence of a series).
   function asEvent(o) {
-    const itemId = id(o.ItemId);
+    const rawId = pick(o, "ItemId", "Id");
+    const itemId = typeof rawId === "string" ? rawId : id(rawId);
     if (!itemId) return null;
-    const cls = str(o.ItemClass) || "";
-    const isEvent = /CalendarItem/.test(str(o.__type) || "") || cls.indexOf("IPM.Appointment") === 0;
-    const start = str(o.Start);
-    const end = str(o.End);
+    const cls = str(pick(o, "ItemClass")) || "";
+    const type = (str(o.__type) || "") + " " + (str(o["@odata.type"]) || "") + " " + (str(o.__typename) || "");
+    const allDay = pick(o, "IsAllDayEvent", "IsAllDay");
+    const isEvent =
+      /CalendarItem|event/i.test(type) || cls.indexOf("IPM.Appointment") === 0 || typeof allDay === "boolean";
+    const start = when(pick(o, "Start"));
+    const end = when(pick(o, "End"));
     if (!isEvent || !start || !end) return null;
-    const loc = o.Location;
+    const loc = pick(o, "Location");
     const location =
-      str(loc) || (loc && typeof loc === "object" ? str(loc.DisplayName) || "" : "");
-    const org = person(o.Organizer);
+      str(loc) || (loc && typeof loc === "object" ? str(pick(loc, "DisplayName")) || "" : "");
+    const orgRaw = pick(o, "Organizer");
+    let organizer = "";
+    if (orgRaw && typeof orgRaw === "object") {
+      const ea = pick(orgRaw, "EmailAddress");
+      if (ea && typeof ea === "object") organizer = str(pick(ea, "Address")) || str(pick(ea, "Name")) || "";
+      else {
+        const p = person(orgRaw);
+        organizer = p ? p.email || p.name : "";
+      }
+    }
     return {
       remote_id: itemId,
-      uid: str(o.UID) || str(o.ICalUid) || "",
-      subject: str(o.Subject) || "",
+      uid: str(pick(o, "UID", "ICalUid", "ICalUId")) || "",
+      subject: str(pick(o, "Subject")) || "",
       start,
       end,
-      all_day: o.IsAllDayEvent === true,
+      all_day: allDay === true,
       location: location || "",
-      organizer: org ? org.email || org.name : "",
-      cancelled: o.IsCancelled === true,
-      preview: str(o.Preview) || "",
-      series: str(o.CalendarItemType) || "",
+      organizer,
+      cancelled: pick(o, "IsCancelled") === true,
+      preview: str(pick(o, "Preview", "BodyPreview")) || "",
+      series: str(pick(o, "CalendarItemType", "Type")) || "",
     };
   }
 
@@ -231,8 +290,10 @@
     for (const key of Object.keys(value)) walk(value[key], kind, out, depth + 1);
   }
 
-  function handle(info, data) {
+  function handle(info, data, contentType) {
     try {
+      // Answers searched only in case they hold events: JSON ones only.
+      if (info.offset === 1 && info.kind === "events" && !/json/i.test(contentType || "")) return;
       if (typeof data === "string") {
         if (data.length > MAX_TEXT) return;
         data = JSON.parse(data);
@@ -255,8 +316,13 @@
         document.dispatchEvent(new CustomEvent("mailhub:collected", { detail }));
       };
       if (records.length && info.kind !== "events") send(info.kind, records, info.offset);
-      // A calendar answer is sent even without events: an empty month is news too.
-      if (events.length || info.kind === "events") send("events", events, 0);
+      // GetCalendarView's answer (offset 0) holds the whole range: sent even without events,
+      // since an empty month is news too. Other answers (offset 1) only when they hold events.
+      if (info.kind === "events" && info.offset === 1) {
+        if (events.length) send("events", events, 1);
+      } else if (events.length || info.kind === "events") {
+        send("events", events, 0);
+      }
     } catch (e) {
       // never disturb the page
     }
@@ -293,7 +359,10 @@
           result.then(
             (resp) => {
               try {
-                if (resp && resp.ok) resp.clone().text().then((t) => handle(info, t), () => {});
+                if (resp && resp.ok) {
+                  const type = resp.headers.get("content-type") || "";
+                  resp.clone().text().then((t) => handle(info, t, type), () => {});
+                }
               } catch (e) {
                 // ignore
               }
@@ -341,8 +410,9 @@
             try {
               if (xhr.status < 200 || xhr.status >= 300) return;
               const type = xhr.responseType;
-              if (type === "" || type === "text") handle(info, xhr.responseText);
-              else if (type === "json") handle(info, xhr.response);
+              const ct = xhr.getResponseHeader("content-type") || "";
+              if (type === "" || type === "text") handle(info, xhr.responseText, ct);
+              else if (type === "json") handle(info, xhr.response, "application/json");
             } catch (e) {
               // ignore
             }

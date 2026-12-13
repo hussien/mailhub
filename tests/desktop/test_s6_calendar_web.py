@@ -104,3 +104,45 @@ def test_t_cal_21_new_event_opens_outlook_form(desktop: Desktop) -> None:
         "the filled-in title",
     )
     assert value == "Committee meeting"
+
+
+def test_t_cal_22_newer_outlook_calendar_answers(desktop: Desktop) -> None:
+    """The calendar page loads its events from a REST answer (lower-case fields, times in UTC)
+    instead of GetCalendarView: they are found and added, and never removed on its say-so."""
+    desktop.fake.calendar_rest = True
+    wid = desktop.add_web("McGill")
+    desktop.open_window(collector_timings=CAL_FAST)
+    c = wait_until(lambda: desktop.win.collectors.get(wid), 20, "the collector")
+    events = wait_until(
+        lambda: (e := _web_events(desktop, wid)) and len(e) == 3 and e,
+        60,
+        "the Outlook events from the REST answers",
+    )
+    council = events["Faculty council"]
+    assert council.web_open_id == "REV1" and council.location == "EV 2.260"
+    assert council.organizer == "alice@concordia.ca"
+    assert council.start.hour == 15 and council.start.minute == 0  # 10:00 -05:00
+    assert events["Spring break"].all_day
+    # Not known to be the whole month: an event missing from it stays.
+    desktop.fake.events = [e for e in desktop.fake.events if e["ItemId"]["Id"] != "EV1"]
+    done = c.rounds_done
+    c.refresh()
+    _round_done(c, done + 1)
+    assert "Faculty council" in _web_events(desktop, wid)
+
+
+def test_t_cal_23_calendar_status_names_the_requests(desktop: Desktop) -> None:
+    """No events found: the calendar shows the page and the requests it made."""
+    desktop.fake.mail_mode = "dom"  # its service.svc answers nothing
+    wid = desktop.add_web("McGill")
+    desktop.open_window(collector_timings=CAL_FAST)
+    wait_until(lambda: desktop.win.collectors.get(wid), 20, "the collector")
+
+    def error() -> str | None:
+        with desktop.state.sessions() as s:
+            cal = s.scalar(select(Calendar).where(Calendar.account_id == wid))
+            return cal.last_error if cal is not None else None
+
+    text = wait_until(error, 60, "the calendar's status")
+    assert "showed no events" in text and "/calendar/view/month" in text
+    assert "/owa/service.svc" in text  # the request the page made

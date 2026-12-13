@@ -189,6 +189,9 @@ class CalendarIn(BaseModel):
     start: datetime
     end: datetime
     events: list[dict[str, Any]] = Field(default_factory=list, max_length=5000)
+    # False: these events are added and updated, and none is removed (the page's answer was
+    # not known to hold the whole range).
+    complete: bool = True
 
 
 class CalendarOut(BaseModel):
@@ -196,7 +199,7 @@ class CalendarOut(BaseModel):
 
 
 class CalendarStatusIn(BaseModel):
-    detail: str = Field(default="", max_length=2000)
+    detail: str = Field(default="", max_length=4000)
 
 
 @router.post("/web-accounts/{account_id}/calendar")
@@ -206,7 +209,9 @@ def calendar_collected(account_id: int, body: CalendarIn, request: Request) -> C
     svc: CalendarService = request.app.state.mh.calendar
     _outlook(request, account_id)
     events, open_ids = parse_web_events(body.events, svc.tz)
-    count = svc.ingest_web(account_id, events, body.start, body.end, open_ids)
+    count = svc.ingest_web(
+        account_id, events, body.start, body.end, open_ids, complete=body.complete
+    )
     return CalendarOut(events=count)
 
 
@@ -215,5 +220,5 @@ def calendar_status(account_id: int, body: CalendarStatusIn, request: Request) -
     _outlook(request, account_id)
     svc: CalendarService = request.app.state.mh.calendar
     svc.web_status(
-        account_id, " ".join(body.detail.split())[:500] or "Outlook's calendar did not load."
+        account_id, " ".join(body.detail.split())[:1500] or "Outlook's calendar did not load."
     )

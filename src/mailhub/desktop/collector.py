@@ -373,7 +373,7 @@ class WebCollector(QObject):
                 log.info("web account %s: Outlook is at %s now", self.account.id, host)
                 self.base = moved
 
-    def _diagnose(self, detail: str) -> Generator[Waiter, Any, str]:
+    def _diagnose(self, detail: str, limit: int = 12) -> Generator[Waiter, Any, str]:
         """``detail`` plus where the page was and which Outlook operations it called (names
         only), so a problem can be reported and fixed."""
         raw = yield self._js("window.__mailhubCollectorSeen && __mailhubCollectorSeen()")
@@ -383,7 +383,7 @@ class WebCollector(QObject):
             seen = []
         url = self.page.url()
         where = f"{url.host()}{url.path()}"[:120]
-        ops = ", ".join(seen[:12]) or "none"
+        ops = ", ".join(seen[:limit]) or "none"
         return f"{detail} (page: {where}; Outlook data seen: {ops})"
 
     def _captured(self, payload: str) -> None:
@@ -510,14 +510,20 @@ class WebCollector(QObject):
                     self._poster(
                         "POST",
                         f"/api/v1/web-accounts/{aid}/calendar-status",
-                        {"detail": (yield from self._diagnose(why))},
+                        {"detail": (yield from self._diagnose(why, limit=50))},
                         lambda _: None,
                     )
                 return
+            events = merge_events(captures)
+            complete = any(c.offset == 0 for c in captures)
+            if not complete and not events:
+                continue
             body = {
                 "start": datetime.combine(start, dtime(), UTC).isoformat(),
                 "end": datetime.combine(end, dtime(), UTC).isoformat(),
-                "events": merge_events(captures),
+                "events": events,
+                # Only an answer known to hold the whole month removes events not in it.
+                "complete": complete,
             }
             if (yield self._post(f"/api/v1/web-accounts/{aid}/calendar", body)) is None:
                 return

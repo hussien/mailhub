@@ -515,8 +515,11 @@ class CalendarService:
         start: datetime | None,
         end: datetime | None,
         open_ids: dict[str, str] | None = None,
+        *,
+        prune: bool = True,
     ) -> int:
-        """Make the calendar's events (between ``start`` and ``end``, or all) these ones."""
+        """Make the calendar's events (between ``start`` and ``end``, or all) these ones; with
+        ``prune`` False only add and update them."""
         now = self._clock.now()
         events = list(events)
         with self._sessions() as s, s.begin():
@@ -546,7 +549,8 @@ class CalendarService:
             gone = [
                 e.id
                 for k, e in existing.items()
-                if k not in keep
+                if prune
+                and k not in keep
                 and (start is None or end is None or (e.start < end and e.end > start))
             ]
             if gone:
@@ -586,13 +590,15 @@ class CalendarService:
         start: datetime,
         end: datetime,
         open_ids: dict[str, str],
+        *,
+        complete: bool = True,
     ) -> int:
         """What Outlook's calendar page showed between ``start`` and ``end``: those events,
-        and none other in that range."""
+        and (when ``complete``) none other in that range."""
         if end <= start or end - start > timedelta(days=400):
             raise ValidationError("bad calendar range")
         calendar_id = self.web_calendar(account_id)
-        count = self._replace(calendar_id, events, start, end, open_ids)
+        count = self._replace(calendar_id, events, start, end, open_ids, prune=complete)
         self._feed_status(calendar_id, None)
         return count
 

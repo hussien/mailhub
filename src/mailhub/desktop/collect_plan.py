@@ -131,7 +131,8 @@ def parse_capture(payload: Any) -> Capture | None:
         return None
     if data["kind"] == "events":
         events = tuple(e for e in (clean_event(x) for x in raw[:MAX_RECORDS]) if e is not None)
-        return Capture("events", None, (), events)
+        # offset 0: an answer for a whole range (GetCalendarView); 1: events found elsewhere
+        return Capture("events", 0 if offset == 0 else 1, (), events)
     records = tuple(r for r in (clean_record(x) for x in raw[:MAX_RECORDS]) if r is not None)
     return Capture(str(data["kind"]), offset, records)
 

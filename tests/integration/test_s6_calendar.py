@@ -400,6 +400,17 @@ def test_t_cal_10_outlook_calendar_posted_by_the_window(app: Any, browser: TestC
     )  # fmt: skip
     api.post(f"/api/v1/web-accounts/{wid}/calendar", json={**march, "events": events[1:]})
     assert {e.summary for e in _events(app)} == {"Spring break", "Cancelled talk", "Defence"}
+    # An answer not known to hold the whole month only adds and updates.
+    api.post(
+        f"/api/v1/web-accounts/{wid}/calendar",
+        json={**march, "complete": False, "events": [events[0]]},
+    )
+    assert {e.summary for e in _events(app)} == {
+        "Spring break",
+        "Cancelled talk",
+        "Defence",
+        "Faculty council",
+    }
     # A failure is shown on the calendar.
     r = api.post(f"/api/v1/web-accounts/{wid}/calendar-status", json={"detail": "no data seen"})
     assert r.status_code == 204 and "no data seen" in browser.get("/ui/calendar/sidebar").text

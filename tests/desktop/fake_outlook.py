@@ -22,7 +22,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -133,8 +133,19 @@ CALENDAR_PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>Calendar - Fake Outlook</title></head>
 <body><div id="grid" aria-label="Calendar"></div>
 <script>
-const RANGE = {range};
-fetch("/owa/service.svc?action=GetCalendarView", {{method: "POST",
+const RANGE = {range}, REST = {rest};
+if (REST) {{
+  // Like the newer Outlook calendar: a REST answer with lower-case fields and times in UTC.
+  fetch("/ows/beta/calendarview?start=" + RANGE[0] + "&end=" + RANGE[1],
+        {{headers: {{"Accept": "application/json"}}}})
+  .then((r) => r.json()).then((data) => {{
+    for (const ev of data.value) {{
+      const div = document.createElement("div");
+      div.textContent = ev.subject;
+      document.getElementById("grid").appendChild(div);
+    }}
+  }});
+}} else fetch("/owa/service.svc?action=GetCalendarView", {{method: "POST",
   headers: {{"Content-Type": "application/json; charset=utf-8", "Action": "GetCalendarView"}},
   body: JSON.stringify({{__type: "GetCalendarViewJsonRequest:#Exchange",
     Body: {{RangeStart: RANGE[0], RangeEnd: RANGE[1]}}}})}})
@@ -230,6 +241,28 @@ def owa_event(
         "Organizer": {"Mailbox": {"Name": "Alice Prof", "EmailAddress": "alice@concordia.ca"}},
         "CalendarItemType": kw.get("kind", "Single"),
         "IsCancelled": kw.get("cancelled", False),
+    }
+
+
+def rest_event(e: dict[str, Any]) -> dict[str, Any]:
+    """The same event as Outlook's REST answers show it (times in UTC, no offset)."""
+
+    def utc(text: str) -> dict[str, str]:
+        t = datetime.fromisoformat(text).astimezone(UTC)
+        return {"dateTime": t.strftime("%Y-%m-%dT%H:%M:%S.0000000"), "timeZone": "UTC"}
+
+    org = e["Organizer"]["Mailbox"]
+    return {
+        "@odata.type": "#Microsoft.OutlookServices.Event",
+        "id": "R" + e["ItemId"]["Id"],
+        "subject": e["Subject"],
+        "start": utc(e["Start"]),
+        "end": utc(e["End"]),
+        "isAllDay": e["IsAllDayEvent"],
+        "location": {"displayName": e["Location"]["DisplayName"]},
+        "organizer": {"emailAddress": {"name": org["Name"], "address": org["EmailAddress"]}},
+        "isCancelled": e["IsCancelled"],
+        "type": "singleInstance",
     }
 
 
@@ -366,7 +399,7 @@ class _Handler(BaseHTTPRequestHandler):
             year, month = srv.today.year, srv.today.month
         nxt = (year + month // 12, month % 12 + 1)
         span = [f"{year:04d}-{month:02d}-01", f"{nxt[0]:04d}-{nxt[1]:02d}-01"]
-        body = CALENDAR_PAGE.format(range=json.dumps(span))
+        body = CALENDAR_PAGE.format(range=json.dumps(span), rest=json.dumps(srv.calendar_rest))
         self._send(200, body.encode(), "text/html; charset=utf-8", extra)
 
     def do_POST(self) -> None:
@@ -424,6 +457,12 @@ class _Handler(BaseHTTPRequestHandler):
         if parts.path == "/mail/inbox" or parts.path.startswith("/mail/inbox/id/"):
             self._mail_page(parts.path, value, new)
             return
+        if parts.path == "/ows/beta/calendarview":
+            lo, hi = query.get("start", [""])[0], query.get("end", ["~"])[0]
+            value = [rest_event(e) for e in self.server.events if lo <= str(e["Start"])[:10] < hi]
+            body = json.dumps({"@odata.context": "fake", "value": value}).encode()
+            self._send(200, body, "application/json; charset=utf-8", {})
+            return
         if parts.path.startswith("/calendar/view/month"):
             self._calendar_page(parts.path, value, new)
             return
@@ -478,6 +517,7 @@ class FakeOutlookServer(ThreadingHTTPServer):
         self.today = date.today()  # the month the calendar opens at (the collector's clock)
         self.events: list[dict[str, Any]] = sample_events(self.today)  # GetCalendarView items
         self.calendar_pages: list[str] = []
+        self.calendar_rest = False  # True: the calendar page loads a REST answer instead
         # False: like Outlook, /mail/inbox/id/<conversation id> does not open the conversation.
         self.url_opens_conversations = True
 

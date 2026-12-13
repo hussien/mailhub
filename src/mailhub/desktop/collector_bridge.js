@@ -15,7 +15,7 @@
 
   const seen = new Set();
   document.addEventListener("mailhub:seen", (event) => {
-    if (typeof event.detail === "string" && seen.size < 30) seen.add(event.detail);
+    if (typeof event.detail === "string" && seen.size < 60) seen.add(event.detail);
   });
   // The names of the Outlook operations the page called (for the status when nothing is found).
   window.__mailhubCollectorSeen = () => JSON.stringify(Array.from(seen));
