@@ -42,6 +42,7 @@ from mailhub.providers.microsoft.oauth import MicrosoftIdentity
 from mailhub.security.secrets import SecretStore, open_secret_store
 from mailhub.services.accounts import AccountService
 from mailhub.services.activity import ActivityLog
+from mailhub.services.attachments import AttachmentService
 from mailhub.services.calendar import CalendarService, Fetch, fetch_feed
 from mailhub.services.mail_actions import MailActions
 from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
@@ -55,6 +56,7 @@ from mailhub.sync.outbox import Outbox
 from mailhub.sync.worker import AccountWorker
 from mailhub.web import pages
 from mailhub.web.api import accounts as accounts_api
+from mailhub.web.api import attachments as attachments_api
 from mailhub.web.api import drafts as drafts_api
 from mailhub.web.api import messages as messages_api
 from mailhub.web.api import search as search_api
@@ -100,6 +102,7 @@ class AppState:
     activity: ActivityLog
     send_safety: SendSafetyService
     calendar: CalendarService
+    attachments: AttachmentService
 
 
 def _status_for(exc: MailhubError) -> tuple[int, str]:
@@ -196,6 +199,10 @@ def create_app(
     accounts.web_profiles = settings.web_profiles_dir
     accounts.web_loopback_http = settings.web_allow_loopback_http
     accounts.activity = activity
+
+    async def fetch_raw(account_id: int, folder: str, remote_id: str) -> bytes:
+        return await sync.worker(account_id).fetch_body(folder, remote_id)
+
     state = AppState(
         settings=settings,
         clock=the_clock,
@@ -245,6 +252,9 @@ def create_app(
             fetch=calendar_fetch or fetch_feed,
             allow_loopback_http=settings.web_allow_loopback_http,
         ),
+        attachments=AttachmentService(
+            sessions, the_clock, fetch_raw, cache_dir=settings.attachment_cache_dir
+        ),
     )
 
     @asynccontextmanager
@@ -293,6 +303,7 @@ def create_app(
     app.include_router(tags_api.router, prefix="/api/v1")
     app.include_router(drafts_api.router, prefix="/api/v1")
     app.include_router(web_api.router, prefix="/api/v1")
+    app.include_router(attachments_api.router, prefix="/api/v1")
     app.include_router(pages.router)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app

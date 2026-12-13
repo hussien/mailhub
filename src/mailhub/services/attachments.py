@@ -14,16 +14,18 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from mailhub.clock import Clock
-from mailhub.domain.attachments import PreviewKind, extension, preview_kind
+from mailhub.domain.attachments import PreviewKind, extension, preview_kind, safe_filename
 from mailhub.domain.errors import NotFound, ValidationError
+from mailhub.domain.mime import attachment_bytes
 from mailhub.domain.scope import AccountScope
 from mailhub.domain.search_query import attachment_patterns
-from mailhub.storage.models import Account, AccountKind, Attachment, Message
+from mailhub.storage.models import Account, AccountKind, Attachment, Folder, Message
 
 FetchRaw = Callable[[int, str, str], Awaitable[bytes]]  # (account_id, folder, remote_id)
 PAGE = 100
@@ -72,16 +74,29 @@ class AttachmentRow:
         return extension(self.filename)
 
 
+@dataclass(frozen=True)
+class AttachmentContent:
+    path: Path  # a complete file in the cache (never a partial one)
+    size: int
+    filename: str  # safe_filename(original)
+    content_type: str
+
+
+WEB_COPY = "This file is with Outlook: open the message in Outlook to see it."
+
+
 class AttachmentService:
     def __init__(
         self,
         sessions: sessionmaker[Session],
         clock: Clock,
         fetch_raw: FetchRaw | None = None,
+        cache_dir: Path | None = None,
     ) -> None:
         self._sessions = sessions
         self._clock = clock
         self._fetch_raw = fetch_raw
+        self._cache_dir = cache_dir
 
     # -- listing ----------------------------------------------------------------------------
 
@@ -163,3 +178,32 @@ class AttachmentService:
                 raise NotFound("attachment not found")
             a, m, acc = found
             return self._row(a, m, acc)
+
+    # -- content ----------------------------------------------------------------------------
+    # Minimal base version (no size limit yet): group A replaces the internals with the LRU
+    # blob cache, keeping this signature.
+
+    async def content(self, attachment_id: int, scope: AccountScope) -> AttachmentContent:
+        with self._sessions() as s:
+            found = s.execute(self._query(scope).where(Attachment.id == attachment_id)).first()
+            if found is None:
+                raise NotFound("attachment not found")
+            a, m, acc = found
+            if acc.kind is AccountKind.WEB:
+                raise ValidationError(WEB_COPY)
+            folder = s.get(Folder, m.folder_id)
+            assert folder is not None
+            target = (m.account_id, folder.remote_id, m.remote_id)
+            index, name, ctype = a.part_index, a.filename, a.content_type
+        if self._fetch_raw is None or self._cache_dir is None:
+            raise NotFound("attachment content is not available")
+        path = self._cache_dir / f"{attachment_id}.bin"
+        if not path.exists():
+            data = attachment_bytes(await self._fetch_raw(*target), index)
+            if data is None:
+                raise NotFound("attachment no longer in this message")
+            self._cache_dir.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".part")
+            tmp.write_bytes(data)
+            tmp.replace(path)
+        return AttachmentContent(path, path.stat().st_size, safe_filename(name), ctype)
