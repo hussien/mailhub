@@ -21,8 +21,8 @@ MISSING_QT = (
 
 
 def app_icon() -> QIcon:
-    """mailhub's icon for its windows and the taskbar: the envelope M (the favicon) at small
-    sizes, the two-line MailHub logo from 48 px up."""
+    """mailhub's icon for its windows and the taskbar: the envelope M and house H (the favicon)
+    at small sizes, the two-line MailHub logo from 48 px up."""
     from PySide6.QtCore import QSize
     from PySide6.QtGui import QIcon
 
