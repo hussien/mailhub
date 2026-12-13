@@ -1,0 +1,78 @@
+{# Reading pane partial, swapped into #reader. Mail content is autoescaped here; the HTML body
+   is shown only through the sanitizer, inside the sandboxed frame (see web/pages/reader.py). #}
+<article class="reader" data-message-id="{{ v.message_id }}" aria-labelledby="reader-subject">
+  <header class="reader-header">
+    <div class="reader-account">
+      <span class="account-dot" style="background: {{ color }}" aria-hidden="true"></span>
+      <span class="reader-account-name">{{ v.account_name }}</span>
+    </div>
+    <h2 id="reader-subject" class="reader-subject" dir="auto">{{ v.subject or "(no subject)" }}</h2>
+    <dl class="reader-meta">
+      <dt>From</dt><dd dir="auto">{{ v.from_addr }}</dd>
+      {% if v.to_addrs %}<dt>To</dt><dd dir="auto">{{ v.to_addrs }}</dd>{% endif %}
+      {% if v.cc_addrs %}<dt>Cc</dt><dd dir="auto">{{ v.cc_addrs }}</dd>{% endif %}
+      <dt>Date</dt><dd><time datetime="{{ v.date.isoformat() }}">{{ v.date.strftime("%a %d %b %Y %H:%M UTC") }}</time></dd>
+    </dl>
+    <div class="reader-actions" role="toolbar" aria-label="Message actions">
+      <button type="button" hx-get="/ui/compose/{{ v.message_id }}?mode=reply" hx-target="#reader">Reply</button>
+      <button type="button" hx-get="/ui/compose/{{ v.message_id }}?mode=reply_all" hx-target="#reader">Reply all</button>
+      <button type="button" hx-get="/ui/compose/{{ v.message_id }}?mode=forward" hx-target="#reader">Forward</button>
+      {% if v.is_flagged %}
+      <button type="button" class="reader-flag" aria-pressed="true" hx-post="/ui/reader/{{ v.message_id }}/unflag" hx-target="#reader">Unflag</button>
+      {% else %}
+      <button type="button" class="reader-flag" aria-pressed="false" hx-post="/ui/reader/{{ v.message_id }}/flag" hx-target="#reader">Flag</button>
+      {% endif %}
+      <button type="button" class="reader-unread" hx-post="/ui/reader/{{ v.message_id }}/unread" hx-target="#reader">Mark unread</button>
+      {% if v.can_archive %}
+      <button type="button" class="reader-archive" hx-post="/ui/reader/{{ v.message_id }}/archive" hx-target="#reader">Archive</button>
+      {% endif %}
+    </div>
+  </header>
+
+  {% if v.thread %}
+  <nav class="reader-thread" aria-label="Conversation">
+    <h3>Conversation ({{ v.thread | length }})</h3>
+    <ol>
+      {% for t in v.thread %}
+      <li{% if t.current %} aria-current="true"{% endif %}>
+        {% if t.current %}
+        <span class="thread-from" dir="auto">{{ t.from_addr }}</span>
+        {% else %}
+        <a href="/ui/reader/{{ t.id }}" hx-get="/ui/reader/{{ t.id }}" hx-target="#reader" class="thread-from{% if not t.is_read %} unread{% endif %}" dir="auto">{{ t.from_addr }}</a>
+        {% endif %}
+        <time datetime="{{ t.date.isoformat() }}">{{ t.date.strftime("%d %b %H:%M") }}</time>
+      </li>
+      {% endfor %}
+    </ol>
+  </nav>
+  {% endif %}
+
+  {% if v.visible_attachments %}
+  <section class="reader-attachments" aria-label="Attachments">
+    <ul>
+      {% for a in v.visible_attachments %}
+      <li><span class="att-name" dir="auto">{{ a.filename }}</span> <span class="att-size">{{ a.size_label }}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if v.state.value != "ready" %}
+  <div class="reader-state reader-state-{{ v.state.value }}" role="status">{{ v.state_detail }}</div>
+  {% elif v.has_html %}
+  {% if remote_blocked and not remote %}
+  <div class="reader-remote" role="status">
+    <span>Remote images are blocked to protect your privacy.</span>
+    <button type="button" class="reader-show-remote" hx-get="/ui/reader/{{ v.message_id }}?remote=1" hx-target="#reader">Show remote images</button>
+  </div>
+  {% endif %}
+  {# sandbox: no allow-scripts, no allow-same-origin. Popups only so links open in a new tab. #}
+  <iframe class="reader-frame" title="Message body" referrerpolicy="no-referrer"
+          sandbox="allow-popups allow-popups-to-escape-sandbox"
+          src="/ui/reader/{{ v.message_id }}/frame{% if remote %}?remote=1{% endif %}"></iframe>
+  {% else %}
+  <div class="reader-text">
+    {% for para in paragraphs %}<p dir="auto">{% for seg in para %}{% if seg.href %}<a href="{{ seg.href }}" target="_blank" rel="noopener noreferrer">{{ seg.text }}</a>{% else %}{{ seg.text }}{% endif %}{% endfor %}</p>{% else %}<p class="empty">(This message has no text.)</p>{% endfor %}
+  </div>
+  {% endif %}
+</article>
