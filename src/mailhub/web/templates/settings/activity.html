@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Activity · mailhub{% endblock %}
+{% block sidebar %}<div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>{% endblock %}
+{% block main %}
+<section class="settings-page" aria-labelledby="activity-title">
+  {% include "settings/_nav.html" %}
+  <h1 id="activity-title">Activity log</h1>
+  <p class="muted">A plain-text record of what you did in mailhub (read, searched, sent, replied, tagged…), one file per week.
+    Message text, passwords and tokens are never written: only subjects and addresses.</p>
+  <p>Open folder: <span class="path" id="activity-folder">{{ folder }}</span>
+    <span class="muted small">(open it in your file manager; the files are plain text)</span></p>
+  {% include "settings/_activity_form.html" %}
+
+  <h2>Weeks</h2>
+  {% if weeks %}
+  <ul class="activity-weeks">
+    {% for w in weeks %}<li><a href="/ui/settings/activity?week={{ w.name }}" title="{{ w.label }}"{% if w.name == chosen %} aria-current="page"{% endif %}>{{ w.name }}</a></li>{% endfor %}
+  </ul>
+  {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+  {% if text %}<pre class="activity-text" id="activity-text" tabindex="0" aria-label="Activity log {{ chosen }}">{{ text }}</pre>{% endif %}
+  {% else %}
+  <p class="empty">Nothing recorded yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

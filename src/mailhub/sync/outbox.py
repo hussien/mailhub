@@ -3,6 +3,13 @@
 Local state changes at once (optimistically); the row carries an ``undo`` list to restore it if
 the provider refuses the change or it fails for good. Sends carry an idempotency key (the
 Message-ID); after a crash or any retry, the Sent folder is checked before sending again.
+
+Send safety (Sprint 4): a send row waits until ``not_before`` (the undo window) and is skipped
+meanwhile, so other operations are not held up by it; while sending is turned off for its
+account it is held (the user is told once). A send row needs a valid user action: an audit row
+(``send_audit``) with the same intent token, account, outbox row and Message-ID, made by
+``MailActions.send``. A row without one is never sent: it is marked failed and the user gets
+an alert (``send.alert``).
 """
 
 from __future__ import annotations
@@ -10,6 +17,7 @@ from __future__ import annotations
 import base64
 import logging
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -27,7 +35,17 @@ from mailhub.domain.errors import (
 )
 from mailhub.events import EventBus
 from mailhub.providers.base import MailOperation, MailProvider, OutgoingMessage
-from mailhub.storage.models import Message, Notification, OperationStatus, PendingOperation
+from mailhub.storage import send_audit
+from mailhub.storage.models import (
+    Account,
+    Message,
+    Notification,
+    OperationStatus,
+    PendingOperation,
+    SendAudit,
+    SendStatus,
+)
+from mailhub.storage.repos import SettingsRepo
 from mailhub.sync.backoff import next_retry
 
 log = logging.getLogger(__name__)
@@ -43,6 +61,8 @@ def enqueue(
     payload: dict[str, Any],
     now: Any,
     idempotency_key: str | None = None,
+    not_before: Any = None,
+    intent_token: str | None = None,
 ) -> PendingOperation | None:
     """Add an operation in the caller's transaction. Returns None if the key already exists
     (a duplicate request, such as a double-clicked Send)."""
@@ -50,7 +70,13 @@ def enqueue(
     if s.scalar(select(PendingOperation.id).where(PendingOperation.idempotency_key == key)):
         return None
     op = PendingOperation(
-        account_id=account_id, kind=kind, payload=payload, idempotency_key=key, created_at=now
+        account_id=account_id,
+        kind=kind,
+        payload=payload,
+        idempotency_key=key,
+        created_at=now,
+        not_before=not_before,
+        intent_token=intent_token,
     )
     s.add(op)
     s.flush()
@@ -85,37 +111,133 @@ class Outbox:
                 r.payload = {**r.payload, "check_sent": True}
             return len(rows)
 
-    def _next_row(self, account_id: int) -> PendingOperation | None:
+    def next_wake(self, account_id: int) -> datetime | None:
+        """The earliest future time a queued send of this account becomes due (end of its
+        undo window), or None. The worker wakes then instead of waiting for its poll."""
+        now = self._clock.now()
         with self._sessions() as s:
-            return s.scalar(
+            times = s.scalars(
+                select(PendingOperation.not_before).where(
+                    PendingOperation.account_id == account_id,
+                    PendingOperation.kind == "send",
+                    PendingOperation.status.not_in(TERMINAL),
+                    PendingOperation.not_before > now,
+                )
+            ).all()
+        due = [t for t in times if t is not None]
+        return min(due) if due else None
+
+    def _claim(self, account_id: int) -> PendingOperation | None:
+        """Pick the next operation to run and mark it in flight, in one transaction.
+
+        Mail operations keep strict order: the first one that must wait (retry back-off)
+        stops the replay. Sends inside their undo window, held sends (sending off) and sends
+        without a valid user action are passed over; the last are refused for good."""
+        now = self._clock.now()
+        events: list[tuple[str, dict[str, Any]]] = []
+        chosen: PendingOperation | None = None
+        with self._sessions() as s, s.begin():
+            settings = SettingsRepo(s).send_settings()
+            rows = s.scalars(
                 select(PendingOperation)
                 .where(
                     PendingOperation.account_id == account_id,
                     PendingOperation.status.not_in(TERMINAL),
                 )
                 .order_by(PendingOperation.id)
-                .limit(1)
+            ).all()
+            for r in rows:
+                if r.kind == "send":
+                    if r.not_before is not None and r.not_before > now:
+                        continue  # undo window: never early, whatever woke the worker
+                    audit = send_audit.valid_user_action(s, r)
+                    if audit is None:
+                        events.append(self._refuse(s, r, now))
+                        continue
+                    reason = settings.blocked(r.account_id)
+                    if reason is not None:
+                        if audit.status is not SendStatus.HELD:
+                            events.append(self._hold(s, r, audit, reason, now))
+                        continue
+                    if audit.status is SendStatus.HELD:
+                        send_audit.transition(
+                            s, audit, SendStatus.QUEUED, now, "sending is on again"
+                        )
+                if r.next_attempt_at is not None and r.next_attempt_at > now:
+                    break
+                chosen = r
+                break
+            if chosen is not None:
+                if chosen.status == OperationStatus.IN_FLIGHT:
+                    # An earlier attempt was cut off (worker cancelled by pause or shutdown)
+                    # and may have finished on the wire: a send must look in Sent first.
+                    chosen.payload = {**chosen.payload, "check_sent": True}
+                chosen.status = OperationStatus.IN_FLIGHT
+        for kind, data in events:
+            self._bus.publish(kind, **data)
+        return chosen
+
+    def _refuse(self, s: Session, r: PendingOperation, now: Any) -> tuple[str, dict[str, Any]]:
+        """A send row nobody asked for: never sent, marked failed, the user is alerted."""
+        r.status = OperationStatus.FAILED
+        r.last_error = "refused: no valid user action (Send) for this message"
+        audit = send_audit.for_op(s, r)
+        p = r.payload
+        if audit is None or audit.op_id != r.id:
+            audit = send_audit.record(
+                s,
+                now=now,
+                account=s.get(Account, r.account_id),
+                status=SendStatus.REFUSED,
+                trigger="unknown (no user action)",
+                from_addr=str(p.get("from", "")),
+                to=[str(x) for x in p.get("rcpts", [])],
+                message_id=str(p.get("message_id", "")),
+                op_id=r.id,
+                note=r.last_error,
             )
+        else:
+            send_audit.transition(s, audit, SendStatus.REFUSED, now, r.last_error)
+        log.error("outbox row %s: send without a valid user action refused", r.id)
+        s.add(
+            Notification(
+                account_id=r.account_id,
+                kind="send.alert",
+                message=(
+                    "Blocked: a message was waiting to be sent without your Send action "
+                    f"(to {', '.join(map(str, p.get('rcpts', [])[:3])) or 'unknown'}). "
+                    "It was not sent. See Settings → Sent audit."
+                ),
+                created_at=now,
+            )
+        )
+        return "send.alert", {"op_id": r.id, **send_audit.summary(audit)}
+
+    def _hold(
+        self, s: Session, r: PendingOperation, audit: SendAudit, reason: str, now: Any
+    ) -> tuple[str, dict[str, Any]]:
+        send_audit.transition(s, audit, SendStatus.HELD, now, reason)
+        s.add(
+            Notification(
+                account_id=r.account_id,
+                kind="send.held",
+                message=(
+                    f"Not sent yet: “{audit.subject or '(no subject)'}” from "
+                    f"{audit.account_label} waits because sending is turned off. "
+                    "It goes out once sending is on again."
+                ),
+                created_at=now,
+            )
+        )
+        return "send.held", {"op_id": r.id, **send_audit.summary(audit)}
 
     async def replay(self, account_id: int, provider: MailProvider) -> int:
         """Replay due operations strictly in order. Stops at the first one that must wait."""
         done = 0
         while True:
-            row = self._next_row(account_id)
+            row = self._claim(account_id)
             if row is None:
                 return done
-            now = self._clock.now()
-            if row.next_attempt_at is not None and row.next_attempt_at > now:
-                return done
-            with self._sessions() as s, s.begin():
-                live = s.get(PendingOperation, row.id)
-                assert live is not None
-                if live.status == OperationStatus.IN_FLIGHT:
-                    # An earlier attempt was cut off (worker cancelled by pause or shutdown) and
-                    # may have finished on the wire: a send must look in Sent first.
-                    live.payload = {**live.payload, "check_sent": True}
-                    row.payload = live.payload
-                live.status = OperationStatus.IN_FLIGHT
             try:
                 await self._execute(row, provider)
             except (ProviderUnavailable, RateLimited) as exc:
@@ -160,10 +282,18 @@ class Outbox:
             raise ValidationError(f"unknown operation kind {row.kind!r}")
 
     def _set_status(self, op_id: int, status: OperationStatus) -> None:
+        event: dict[str, Any] | None = None
         with self._sessions() as s, s.begin():
             r = s.get(PendingOperation, op_id)
             if r is not None:
                 r.status = status
+                if r.kind == "send" and status == OperationStatus.DONE:
+                    audit = send_audit.for_op(s, r)
+                    if audit is not None:
+                        send_audit.transition(s, audit, SendStatus.SENT, self._clock.now())
+                        event = {"op_id": r.id, **send_audit.summary(audit)}
+        if event is not None:
+            self._bus.publish("send.sent", **event)
 
     def _retry_later(self, op_id: int, exc: Exception) -> None:
         now = self._clock.now()
@@ -180,6 +310,11 @@ class Outbox:
             else:
                 r.status = OperationStatus.QUEUED
                 r.next_attempt_at = when
+                audit = send_audit.for_op(s, r) if r.kind == "send" else None
+                if audit is not None:
+                    send_audit.transition(
+                        s, audit, SendStatus.QUEUED, now, f"will try again: {exc}"
+                    )
 
     def _fail(self, op_id: int, status: OperationStatus, reason: str) -> None:
         with self._sessions() as s, s.begin():
@@ -198,6 +333,9 @@ class Outbox:
                 for key in ("is_read", "is_flagged", "folder_id", "remote_id"):
                     if key in u:
                         setattr(m, key, u[key])
+        audit = send_audit.for_op(s, r) if r.kind == "send" else None
+        if audit is not None:
+            send_audit.transition(s, audit, SendStatus.FAILED, self._clock.now(), reason)
         what = "Sending a message" if r.kind == "send" else f"The {r.kind.replace('_', ' ')} action"
         note = f"{what} failed and was undone: {reason}"
         s.add(
@@ -208,9 +346,8 @@ class Outbox:
                 created_at=self._clock.now(),
             )
         )
+        extra = send_audit.summary(audit) if audit is not None else {}
         self._bus.publish(
             "send.failed" if r.kind == "send" else "op.failed",
-            op_id=r.id,
-            account_id=r.account_id,
-            reason=reason,
+            **{**extra, "op_id": r.id, "account_id": r.account_id, "reason": reason},
         )

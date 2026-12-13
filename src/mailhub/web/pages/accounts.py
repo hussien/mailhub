@@ -23,7 +23,7 @@ from mailhub.domain.web_accounts import WEB_PRESETS
 from mailhub.providers.imap_smtp.config import ImapSmtpConfig
 from mailhub.services.accounts import AccountService, AccountView
 from mailhub.storage.repos import (
-    SCOPE_NOTICE_KINDS,
+    PICKER_NOTICE_KINDS,
     AccountGroupRepo,
     AccountRepo,
     NoticeRepo,
@@ -124,7 +124,7 @@ def _picker_context(
         "groups": groups,
         "unread": {aid: s.unread for aid, s in summary.items()},
         "notice": notice,
-        "notices": NoticeRepo(db).unread(SCOPE_NOTICE_KINDS),
+        "notices": NoticeRepo(db).unread(PICKER_NOTICE_KINDS),
         "state_labels": STATE_LABELS,
         "web_accounts": AccountRepo(db).web(),
         "web_unread": {w.id: request.app.state.mh.web.badge(w.id) for w in AccountRepo(db).web()},
@@ -348,6 +348,20 @@ async def _action(
     svc = _svc(request)
     await (svc.pause(account_id) if action == "pause" else svc.resume(account_id))
     return _trigger(_card(request, account_id), "accounts-changed")
+
+
+@router.post("/ui/accounts/{account_id}/sending", response_class=HTMLResponse)
+async def set_sending(account_id: int, request: Request) -> Response:
+    """Turn sending off (read-only for sending) or on again for one account."""
+    disabled = _one(await _form(request), "disabled") == "1"
+    request.app.state.mh.send_safety.set_account_disabled(account_id, disabled)
+    msg = (
+        "Saved. Queued messages of this account wait until sending is on again."
+        if disabled
+        else "Saved. Waiting messages go out now."
+    )
+    ctx = {"a": _view(request, account_id), "sending_message": msg}
+    return render(request, "accounts/_sending.html", ctx)
 
 
 @router.post("/ui/accounts/{account_id}/pause", response_class=HTMLResponse)

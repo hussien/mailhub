@@ -1,0 +1,18 @@
+{# "Send anyway?" (confirm before sending). Opened as a modal by compose.js: focus stays in the
+   dialog, Escape cancels. "Send anyway" carries the token that confirms exactly these
+   warnings for this version of the draft; the server refuses a send without it. #}
+<dialog id="send-confirm" class="send-confirm" aria-labelledby="send-confirm-title"
+        aria-describedby="send-confirm-list" data-open="1" hx-disinherit="*">
+  <h2 id="send-confirm-title">Send this message?</h2>
+  <p>Please check before it goes out:</p>
+  <ul id="send-confirm-list" class="send-confirm-list">
+    {% for w in warnings %}<li data-code="{{ w.code }}">{{ w.message }}</li>{% endfor %}
+  </ul>
+  <div class="send-confirm-actions">
+    <button type="button" class="primary" id="send-confirm-yes"
+            hx-post="/ui/compose/{{ draft.id }}/send" hx-include="#compose-form"
+            hx-vals='{"confirm": "{{ token }}"}' hx-target="#reader" hx-swap="innerHTML"
+            hx-disabled-elt="this">Send anyway</button>
+    <button type="button" id="send-confirm-no" data-send-confirm-close autofocus>Go back and edit</button>
+  </div>
+</dialog>

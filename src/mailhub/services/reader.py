@@ -224,8 +224,10 @@ class ReaderService:
         if not cached:
             state, detail = await self._download(message_id, *target)
 
+        if mark_read and self._actions.activity is not None:
+            self._actions.activity.messages("read", [message_id])
         if mark_read and not was_read:
-            self._actions.set_state([message_id], "mark_read")
+            self._actions.set_state([message_id], "mark_read", quiet=True)
             if self._bus is not None:
                 self._bus.publish("mail.changed", account_id=target[0], message_ids=[message_id])
         return self.view(message_id, scope, state=state, detail=detail)

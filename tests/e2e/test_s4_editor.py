@@ -25,7 +25,7 @@ import pytest
 from sqlalchemy import select
 
 from mailhub.storage.models import Draft, DraftImage, Message
-from tests.e2e.conftest import LiveApp
+from tests.e2e.conftest import LiveApp, put_sending
 from tests.e2e.test_s2_compose import add_account, open_compose, wait_for
 from tests.fixtures.mail import make_raw
 from tests.greenmail import GreenMail
@@ -93,6 +93,7 @@ def test_s4_editor_formatting_rtl_table_image_reopen_and_send(
 ) -> None:
     sender, rcpt = greenmail.new_mailbox(), greenmail.new_mailbox()
     add_account(page, live_app, sender)
+    put_sending(live_app, undo_seconds=0)  # this test waits for delivery
     page.goto(live_app.base_url + "/")
     draft_id = open_compose(page)
     page.fill("#compose-to", rcpt.email)

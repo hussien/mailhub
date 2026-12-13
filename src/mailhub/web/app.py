@@ -28,6 +28,7 @@ from mailhub.domain.errors import (
     ValidationError,
 )
 from mailhub.domain.microsoft import OFFICE365, MicrosoftServers
+from mailhub.domain.send_safety import ConfirmationRequired, SendingDisabled, SendNotAuthorized
 from mailhub.events import EventBus
 from mailhub.providers.base import MailProvider
 from mailhub.providers.imap_smtp.adapter import (
@@ -40,8 +41,10 @@ from mailhub.providers.imap_smtp.config import ImapSmtpConfig
 from mailhub.providers.microsoft.oauth import MicrosoftIdentity
 from mailhub.security.secrets import SecretStore, open_secret_store
 from mailhub.services.accounts import AccountService
+from mailhub.services.activity import ActivityLog
 from mailhub.services.mail_actions import MailActions
 from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
+from mailhub.services.send_safety import SendSafetyService
 from mailhub.services.web_accounts import WebAccountService
 from mailhub.storage.db import make_engine, make_sessionmaker, migrate
 from mailhub.storage.models import Account
@@ -91,9 +94,17 @@ class AppState:
     actions: MailActions
     microsoft: MicrosoftSignIn
     web: WebAccountService
+    activity: ActivityLog
+    send_safety: SendSafetyService
 
 
 def _status_for(exc: MailhubError) -> tuple[int, str]:
+    if isinstance(exc, ConfirmationRequired):
+        return 428, "confirm_required"
+    if isinstance(exc, SendingDisabled):
+        return 409, "sending_disabled"
+    if isinstance(exc, SendNotAuthorized):
+        return 403, "not_authorized"
     if isinstance(exc, EmptyScopeError):
         return 400, "empty_scope"
     if isinstance(exc, ValidationError):
@@ -174,9 +185,11 @@ def create_app(
         )
 
     sync = SyncEngine(sessions, make_worker)
+    activity = ActivityLog(sessions, the_clock, settings.activity_dir, bus=bus)
     accounts = AccountService(sessions, secret_store, sync, the_clock, bus, test_connection)
     holder["accounts"] = accounts
     accounts.web_profiles = settings.web_profiles_dir
+    accounts.activity = activity
     state = AppState(
         settings=settings,
         clock=the_clock,
@@ -189,7 +202,7 @@ def create_app(
         outbox=outbox,
         sync=sync,
         accounts=accounts,
-        actions=MailActions(sessions, the_clock, on_queued=sync.kick),
+        actions=MailActions(sessions, the_clock, on_queued=sync.kick, activity=activity),
         microsoft=MicrosoftSignIn(
             sessions,
             accounts,
@@ -205,6 +218,10 @@ def create_app(
             the_clock,
             bus,
             allow_loopback_http=settings.web_allow_loopback_http,
+        ),
+        activity=activity,
+        send_safety=SendSafetyService(
+            sessions, the_clock, bus=bus, activity=activity, kick=sync.kick
         ),
     )
 
@@ -228,6 +245,9 @@ def create_app(
         body: dict[str, object] = {"code": code, "message": str(exc)}
         if isinstance(exc, RateLimited) and exc.retry_after is not None:
             body["retry_after"] = exc.retry_after
+        if isinstance(exc, ConfirmationRequired):
+            body["warnings"] = [w.to_json() for w in exc.warnings]
+            body["confirm"] = exc.token
         return JSONResponse(body, status_code=status)
 
     @app.get("/healthz")

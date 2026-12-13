@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from mailhub.domain.errors import NotFound, ValidationError
 from mailhub.domain.scope import AccountScope
+from mailhub.domain.send_safety import SendSettings
 from mailhub.storage.models import (
     Account,
     AccountGroup,
@@ -24,6 +25,8 @@ from mailhub.storage.models import (
 )
 
 ACTIVE_SCOPE_KEY = "active_scope"
+SENDING_KEY = "sending"
+ACTIVITY_KEY = "activity"
 
 
 # Mail accounts: the ones with folders and messages. Web accounts (AccountKind.WEB) are not:
@@ -210,6 +213,27 @@ class SettingsRepo:
         else:
             row.value = value
 
+    def send_settings(self) -> SendSettings:
+        return SendSettings.from_json(self.get(SENDING_KEY))
+
+    def put_send_settings(self, value: SendSettings) -> None:
+        self.put(SENDING_KEY, value.validated().to_json())
+
+    def activity_settings(self) -> tuple[bool, int | None]:
+        """(activity log on, weeks to keep or None for all)."""
+        raw = self.get(ACTIVITY_KEY)
+        if not isinstance(raw, dict):
+            return True, None
+        enabled = raw.get("enabled")
+        keep = raw.get("keep_weeks")
+        return (
+            enabled if isinstance(enabled, bool) else True,
+            keep if isinstance(keep, int) and keep > 0 else None,
+        )
+
+    def put_activity_settings(self, enabled: bool, keep_weeks: int | None) -> None:
+        self.put(ACTIVITY_KEY, {"enabled": enabled, "keep_weeks": keep_weeks})
+
     def active_scope(self) -> tuple[AccountScope, bool]:
         """Saved scope, narrowed to accounts that still exist. Second value: it was narrowed."""
         raw = self.get(ACTIVE_SCOPE_KEY)
@@ -244,6 +268,10 @@ class SettingsRepo:
 
 
 SCOPE_NOTICE_KINDS = ("account.removed", "scope.narrowed")
+# Send safety notices shown in the sidebar until dismissed: a send without a user action was
+# refused (alert), a send is held because sending is off, a send failed.
+SEND_NOTICE_KINDS = ("send.alert", "send.held", "send.failed")
+PICKER_NOTICE_KINDS = (*SCOPE_NOTICE_KINDS, *SEND_NOTICE_KINDS)
 
 
 class NoticeRepo:

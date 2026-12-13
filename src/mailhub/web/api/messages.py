@@ -259,7 +259,9 @@ def run_bulk(request: Request, ids: list[int], action: str) -> BulkResult:
 def bulk(body: BulkIn, request: Request) -> BulkOut:
     if body.action in TAG_ACTIONS:  # local only, no outbox (TAG-1)
         mh = request.app.state.mh
-        result = TagService(mh.sessions, mh.clock, mh.bus).bulk(body.ids, body.action, body.tag_id)
+        result = TagService(mh.sessions, mh.clock, mh.bus, mh.activity).bulk(
+            body.ids, body.action, body.tag_id
+        )
     else:
         result = run_bulk(request, body.ids, body.action)
     if not result.accounts:

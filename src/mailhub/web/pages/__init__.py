@@ -11,6 +11,7 @@ from mailhub.web.pages import (
     inbox,
     microsoft,
     reader,
+    safety,
     search,
     settings,
     tags,
@@ -27,4 +28,5 @@ router.include_router(events.router)
 router.include_router(search.router)
 router.include_router(tags.router)
 router.include_router(settings.router)
+router.include_router(safety.router)
 router.include_router(web_accounts.router)

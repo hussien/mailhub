@@ -3,6 +3,7 @@
 {% block sidebar %}<div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>{% endblock %}
 {% block main %}
 <section class="settings-page" aria-labelledby="appearance-title">
+  {% set nav = "appearance" %}{% include "settings/_nav.html" %}
   <h1 id="appearance-title">Appearance</h1>
   <p class="muted">Pick a theme. Changes preview as you choose and apply everywhere when you save.</p>
   {% include "settings/_appearance_form.html" %}

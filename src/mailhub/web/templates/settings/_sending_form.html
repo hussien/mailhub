@@ -1,0 +1,37 @@
+<form id="sending-form" class="settings-form" hx-post="/ui/settings/sending"
+      hx-target="this" hx-swap="outerHTML" hx-disinherit="*">
+  {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+  {% if saved %}<div class="banner ok" role="status">Saved.</div>{% endif %}
+  {% if held %}<div class="banner warn" role="status" id="sending-held">{{ held }} message{{ "s" if held != 1 }} waiting because sending is turned off.</div>{% endif %}
+
+  <fieldset>
+    <legend>Undo send</legend>
+    <div class="row">
+      <label for="undo-seconds">Wait before sending, so you can undo:</label>
+      <select id="undo-seconds" name="undo_seconds">
+        {% for c in undo_choices %}
+        <option value="{{ c }}"{% if s.undo_seconds == c %} selected{% endif %}>{{ "Off" if c == 0 else c ~ " seconds" }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Ask before sending when</legend>
+    {% for key, label in checks %}
+    <div class="row"><label class="check"><input type="checkbox" name="{{ key }}" value="1"{% if s[key] %} checked{% endif %}> {{ label }}</label>
+      {% if key == "check_many" %}<label>more than <input type="number" name="many_threshold" min="1" max="1000" value="{{ s.many_threshold }}" aria-label="Recipient limit"></label>{% endif %}
+    </div>
+    {% endfor %}
+  </fieldset>
+
+  <fieldset>
+    <legend>Sending disabled</legend>
+    <div class="row"><label class="check"><input type="checkbox" name="disabled" value="1" id="sending-disabled-all"{% if s.disabled %} checked{% endif %}> Disable sending for all accounts (read-only)</label></div>
+    {% for a in accounts %}
+    <div class="row"><label class="check"><input type="checkbox" name="disabled_account" value="{{ a.id }}"{% if a.id in s.disabled_accounts %} checked{% endif %}> Disable sending from {{ a.display_name }} &lt;{{ a.email }}&gt;</label></div>
+    {% endfor %}
+    <p class="muted small">While sending is off, Send is unavailable and messages already waiting are held, then sent once when it is on again.</p>
+  </fieldset>
+  <div class="form-actions"><button type="submit" class="primary">Save</button></div>
+</form>

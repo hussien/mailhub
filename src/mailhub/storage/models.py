@@ -167,6 +167,10 @@ class PendingOperation(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(200), unique=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    # Sends only: not sent before this time (the undo window), and the user action that
+    # queued it (``send_audit.intent_token``). A send row without a valid one is refused.
+    not_before: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    intent_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     __table_args__ = (Index("ix_pending_account_status", "account_id", "status"),)
 
@@ -289,3 +293,44 @@ class TagRetained(Base):
     message_id_header: Mapped[str] = mapped_column(String(998), primary_key=True)
     tag_id: Mapped[int] = mapped_column(ForeignKey("tag.id", ondelete="CASCADE"), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class SendStatus(enum.StrEnum):
+    QUEUED = "queued"  # waiting in the outbox (undo window, or offline)
+    HELD = "held"  # sending is turned off; waits until it is on again
+    UNDONE = "undone"  # the user pressed Undo
+    SENT = "sent"
+    FAILED = "failed"
+    REFUSED = "refused"  # not queued (sending off) or not sent (no valid user action)
+
+
+class SendAudit(Base):
+    """One send attempt and its outcome (Sent audit page). Kept when the account is removed.
+
+    It is also the stored user action of a send: the outbox only sends a row whose
+    ``intent_token`` matches an audit row with a valid trigger, account and Message-ID."""
+
+    __tablename__ = "send_audit"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("account.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    account_label: Mapped[str] = mapped_column(String(320), default="")
+    draft_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    op_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    from_addr: Mapped[str] = mapped_column(String(998), default="")
+    to_addrs: Mapped[list[str]] = mapped_column(JSON, default=list)
+    cc_addrs: Mapped[list[str]] = mapped_column(JSON, default=list)
+    bcc_addrs: Mapped[list[str]] = mapped_column(JSON, default=list)
+    subject: Mapped[str] = mapped_column(Text, default="")
+    message_id: Mapped[str] = mapped_column(String(998), default="")
+    trigger: Mapped[str] = mapped_column(String(60))
+    intent_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    status: Mapped[SendStatus] = mapped_column(Enum(SendStatus, native_enum=False))
+    note: Mapped[str] = mapped_column(Text, default="")
+    not_before: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # [{"at": iso time, "status": ..., "note": ...}], oldest first
+    history: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)

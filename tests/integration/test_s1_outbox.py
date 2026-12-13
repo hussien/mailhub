@@ -15,6 +15,7 @@ from mailhub.domain.errors import Rejected
 from mailhub.storage.models import Folder, Message, OperationStatus, PendingOperation
 from tests.fixtures.corpus import PDF_MIN, PNG_1PX
 from tests.fixtures.mail import make_raw
+from tests.fixtures.send import send_now
 from tests.greenmail import GreenMail
 from tests.integration.conftest import Hub
 from tests.integration.test_s1_accounts import Spy, add
@@ -88,7 +89,13 @@ async def test_t_out_03_crash_after_smtp_accept(hub: Hub, greenmail: GreenMail) 
     sender, rcpt = greenmail.new_mailbox(), greenmail.new_mailbox()
     a = await add(hub, sender)
     await hub.sync(a)
-    hub.actions.send(a, Draft(from_addr=sender.email, to=[rcpt.email], subject="once", text="hi"))
+    send_now(
+        hub.actions,
+        hub.sessions,
+        hub.clock,
+        a,
+        Draft(from_addr=sender.email, to=[rcpt.email], subject="once", text="hi"),
+    )
     op = ops(hub)[0]
 
     # Process is killed after SMTP said 250 and the Sent copy was saved, before "done".
@@ -133,7 +140,13 @@ async def test_t_out_05_offline_replay_in_order(hub: Hub, greenmail: GreenMail) 
     from mailhub.providers.imap_smtp.adapter import ImapSmtpProvider
 
     offline = ImapSmtpProvider(box.config(imap_port=1, smtp_port=1, timeout=1.0), box.password)
-    hub.actions.send(a, Draft(from_addr=box.email, to=[rcpt.email], subject="offline", text="q"))
+    send_now(
+        hub.actions,
+        hub.sessions,
+        hub.clock,
+        a,
+        Draft(from_addr=box.email, to=[rcpt.email], subject="offline", text="q"),
+    )
     hub.actions.move([m0.id], folder_id(hub, a, "Archive"))
     hub.actions.set_state([m1.id], "flag")
     assert await hub.outbox.replay(a, offline) == 0
@@ -186,7 +199,13 @@ async def test_t_mail_05_send_failure_queues_on_same_account(
         acct = s.get(Account, a)
         assert acct is not None
         acct.config = {**acct.config, "smtp_port": 1, "timeout": 1.0}
-    hub.actions.send(a, Draft(from_addr=a_box.email, to=[rcpt.email], subject="s", text="t"))
+    send_now(
+        hub.actions,
+        hub.sessions,
+        hub.clock,
+        a,
+        Draft(from_addr=a_box.email, to=[rcpt.email], subject="s", text="t"),
+    )
     calls_b = len(b_spy.calls)  # type: ignore[attr-defined]
 
     await hub.sync(a)  # sync works (IMAP fine); the send waits for retry
@@ -203,7 +222,10 @@ async def test_t_mail_07_inline_images_and_attachments(hub: Hub, greenmail: Gree
     sender, rcpt = greenmail.new_mailbox(), greenmail.new_mailbox()
     a = await add(hub, sender)
     html = '<p>Result:</p><img src="cid:fig1@mailhub"><p>Thanks</p>'
-    hub.actions.send(
+    send_now(
+        hub.actions,
+        hub.sessions,
+        hub.clock,
         a,
         Draft(
             from_addr=sender.email,

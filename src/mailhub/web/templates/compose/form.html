@@ -1,6 +1,7 @@
 {# Compose form, rendered into #reader. Behaviour (autosave, conflicts) is in compose.js. #}
 <div class="compose" id="compose" data-draft-id="{{ draft.id }}"
      data-save-url="/ui/compose/{{ draft.id }}/save">
+  {% if notice %}<p class="banner info compose-notice" role="status" id="compose-notice">{{ notice }}</p>{% endif %}
   <h2 class="compose-title">{% if draft.mode == "reply" %}Reply{% elif draft.mode == "reply_all" %}Reply all{% elif draft.mode == "forward" %}Forward{% else %}New message{% endif %}</h2>
   <form id="compose-form" class="compose-form" autocomplete="off">
     <input type="hidden" name="version" value="{{ draft.version }}">
@@ -8,7 +9,7 @@
       <label for="compose-from">From</label>
       <span class="compose-swatch" id="compose-swatch" aria-hidden="true"
             style="background-color: {{ account.color if account else '#999999' }}"></span>
-      <select id="compose-from" name="account_id">
+      <select id="compose-from" name="account_id" data-send-blocked='{{ (send_blocked or {})|tojson }}'>
         {% for a in accounts %}
         <option value="{{ a.id }}" data-color="{{ a.color }}"{% if a.id == draft.account_id %} selected{% endif %}>{{ a.label }}</option>
         {% endfor %}
@@ -46,12 +47,16 @@
 {{ draft.body_text }}</textarea>
   </form>
   {% include "compose/conflict.html" %}
+  {% include "compose/blocked.html" %}
   <div class="compose-actions">
     <button type="button" class="primary" id="compose-send"
             hx-post="/ui/compose/{{ draft.id }}/send" hx-include="#compose-form"
-            hx-target="#reader" hx-swap="innerHTML" hx-disabled-elt="this">Send</button>
+            hx-target="#reader" hx-swap="innerHTML" hx-disabled-elt="this"
+            {% if blocked_reason %}disabled aria-describedby="compose-send-blocked"{% endif %}>Send</button>
     <button type="button" id="compose-discard" hx-post="/ui/compose/{{ draft.id }}/discard"
             hx-target="#reader" hx-confirm="Discard this draft?">Discard</button>
     <span class="compose-status" id="compose-status" aria-live="polite"></span>
   </div>
+  {# "Send anyway?" dialog: filled by the send request when the draft has warnings. #}
+  <dialog id="send-confirm" class="send-confirm" hidden></dialog>
 </div>

@@ -105,6 +105,24 @@ What they cannot do:
 Removing a web account also deletes its browser profile (cookies and site data) from this
 computer.
 
+## Sending safeguards and the activity log
+
+- **Undo send:** every message waits in the outbox before it leaves (10 seconds by default;
+  off/5/10/20/30 s in **Settings → Sending**). The compose pane shows "Sending in N s… Undo";
+  Undo brings the draft back unchanged.
+- **Ask before sending** when a message goes outside your accounts' domains, to many people,
+  mentions an attachment that is not there, has no subject, or answers from another account
+  than the one the mail came to. Each check can be turned off. The server enforces it too.
+- **Only your Send click sends.** Nothing else in mailhub (rules, reminders, future scheduled
+  tasks) can queue a message; an outbox row without your action is refused and you are alerted.
+- **Sending disabled:** turn sending off for all accounts (Settings → Sending) or per account
+  (Accounts page). Messages already waiting are held and go out once it is on again.
+- **Sent audit** (Settings → Sent audit): every send attempt and what happened to it.
+- **Activity log:** a plain-text file per week in the data folder, `activity/2026-W50.log`
+  (Settings → Activity shows it and where the folder is). One line per action: read, search,
+  sent, replied, tagged, archived and so on, with subjects and addresses only, never message
+  text, passwords or tokens. It can be turned off or limited to the last N weeks.
+
 ## Develop
 
 ```bash

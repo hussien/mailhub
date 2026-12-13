@@ -95,3 +95,20 @@ def page(browser, live_app: LiveApp):  # type: ignore[no-untyped-def]
     p.goto(live_app.launch_url)
     yield p
     context.close()
+
+
+def put_sending(live: LiveApp, **values: object) -> dict[str, object]:
+    """Change the Sending settings through the API (e.g. ``undo_seconds=0`` in tests that wait
+    for delivery; the feature itself stays on)."""
+    import json
+    import urllib.request
+
+    req = urllib.request.Request(  # noqa: S310  (http://127.0.0.1 only)
+        f"{live.base_url}/api/v1/settings/sending",
+        data=json.dumps(values).encode(),
+        method="PUT",
+        headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310
+        out: dict[str, object] = json.loads(r.read())
+        return out

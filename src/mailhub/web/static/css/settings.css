@@ -27,3 +27,27 @@
 label.check { display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; }
 .form-actions { display: flex; gap: 8px; }
 button.link { border: none; background: none; color: var(--accent); text-decoration: underline; padding: 4px; }
+
+/* Settings navigation and the Sending, Activity and Sent audit pages. */
+.settings-nav { display: flex; gap: 4px; margin: 0 0 12px; border-bottom: 1px solid var(--line); }
+.settings-nav a { padding: 6px 10px; color: var(--fg); text-decoration: none; border-bottom: 2px solid transparent; }
+.settings-nav a[aria-current="page"] { border-bottom-color: var(--accent); font-weight: 600; }
+.settings-form fieldset { border: 1px solid var(--line); border-radius: var(--radius); margin: 16px 0; padding: 12px 16px; }
+.settings-form legend { font-weight: 600; padding: 0 4px; }
+.settings-form .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.settings-form input[type=number] { width: 5em; }
+.activity-weeks { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.activity-weeks a { display: inline-block; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--fg); text-decoration: none; }
+.activity-weeks a[aria-current="page"] { border-color: var(--accent); font-weight: 600; }
+.activity-text { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 12px; overflow: auto; max-height: 60vh; white-space: pre; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
+.path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
+.audit-filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin: 8px 0 12px; }
+.audit-filters label { display: flex; flex-direction: column; gap: 2px; font-size: .9em; }
+.audit-table { border-collapse: collapse; width: 100%; font-size: .92em; }
+.audit-table th, .audit-table td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+.audit-status { font-weight: 600; }
+.audit-status.st-sent { color: var(--ok); }
+.audit-status.st-failed, .audit-status.st-refused { color: var(--danger); }
+.audit-history { margin: 4px 0 0; padding-left: 16px; font-size: .9em; color: var(--muted); }
+.account-sending { margin-top: 6px; }

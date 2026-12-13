@@ -29,7 +29,7 @@ router = APIRouter()
 
 def tag_service(request: Request) -> TagService:
     mh = request.app.state.mh
-    return TagService(mh.sessions, mh.clock, mh.bus)
+    return TagService(mh.sessions, mh.clock, mh.bus, mh.activity)
 
 
 class TagOut(BaseModel):

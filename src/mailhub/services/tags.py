@@ -28,6 +28,7 @@ from mailhub.domain.tags import (
     normalize_name,
 )
 from mailhub.events import EventBus
+from mailhub.services.activity import ActivityLog
 from mailhub.services.mail_actions import AccountOutcome, BulkResult
 from mailhub.storage.models import Folder, Message, MessageTag, Tag
 
@@ -284,11 +285,24 @@ class TagService:
     a page that reloads on it sees the new state."""
 
     def __init__(
-        self, sessions: sessionmaker[Session], clock: Clock, bus: EventBus | None = None
+        self,
+        sessions: sessionmaker[Session],
+        clock: Clock,
+        bus: EventBus | None = None,
+        activity: ActivityLog | None = None,
     ) -> None:
         self._sessions = sessions
         self._clock = clock
         self._bus = bus
+        self._activity = activity
+
+    def _log_tag(self, action: str, tag_id: int, ids: Sequence[int]) -> None:
+        if self._activity is None or not ids:
+            return
+        with self._sessions() as s:
+            tag = s.get(Tag, tag_id)
+            name = tag.name if tag is not None else str(tag_id)
+        self._activity.messages(action, ids, f"tag “{name}”")
 
     def _read(self, fn: Callable[[TagOps], T]) -> T:
         with self._sessions() as s:
@@ -345,7 +359,9 @@ class TagService:
         *,
         strict: bool = False,
     ) -> TagChange:
-        return self._write(lambda o: o.tag_messages(message_ids, tag_id, scope, strict=strict))
+        change = self._write(lambda o: o.tag_messages(message_ids, tag_id, scope, strict=strict))
+        self._log_tag("tag", tag_id, change.changed)
+        return change
 
     def untag(
         self,
@@ -355,10 +371,15 @@ class TagService:
         *,
         strict: bool = False,
     ) -> TagChange:
-        return self._write(lambda o: o.untag(message_ids, tag_id, scope, strict=strict))
+        change = self._write(lambda o: o.untag(message_ids, tag_id, scope, strict=strict))
+        self._log_tag("untag", tag_id, change.changed)
+        return change
 
     def bulk(self, message_ids: Sequence[int], action: str, tag_id: int | None) -> BulkResult:
-        return self._write(lambda o: o.bulk(message_ids, action, tag_id))
+        result = self._write(lambda o: o.bulk(message_ids, action, tag_id))
+        if tag_id is not None:
+            self._log_tag(action, tag_id, result.applied)
+        return result
 
 
 def tags_for(s: Session, message_ids: Iterable[int]) -> dict[int, list[TagChip]]:

@@ -22,8 +22,11 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from mailhub.domain.errors import ValidationError
 from mailhub.domain.recipients import split_address_field
 from mailhub.domain.richtext import text_to_html
+from mailhub.domain.send_safety import ConfirmationRequired, SendingDisabled
 from mailhub.services.compose import ComposeService, DraftChanges, DraftConflict, DraftView
+from mailhub.services.mail_actions import TooLateToUndo
 from mailhub.web.api.drafts import compose_service, conflict_response
+from mailhub.web.send_intent import user_send_intent
 from mailhub.web.templating import render
 
 router = APIRouter(prefix="/ui/compose")
@@ -67,10 +70,15 @@ def _changes(form: dict[str, str]) -> tuple[int, DraftChanges]:
     )
 
 
-def _context(svc: ComposeService, draft: DraftView) -> dict[str, Any]:
+def _context(request: Request, svc: ComposeService, draft: DraftView) -> dict[str, Any]:
     accounts = svc.accounts()
     current = next((a for a in accounts if a.id == draft.account_id), None)
+    sending = request.app.state.mh.send_safety.settings()
+    blocked = {a.id: sending.blocked(a.id) or "" for a in accounts}
     return {
+        "send_blocked": blocked,
+        "blocked_reason": blocked.get(draft.account_id, ""),
+        "result": svc.send_state(draft.id) if draft.sent else None,
         "draft": draft,
         "accounts": accounts,
         "account": current,
@@ -88,7 +96,7 @@ def _context(svc: ComposeService, draft: DraftView) -> dict[str, Any]:
 
 def _page(request: Request, svc: ComposeService, draft: DraftView) -> HTMLResponse:
     template = "compose/sent.html" if draft.sent else "compose/form.html"
-    ctx = _context(svc, draft)
+    ctx = _context(request, svc, draft)
     if not request.headers.get("hx-request"):
         ctx["inner"] = template
         template = "compose/page.html"
@@ -129,30 +137,68 @@ async def compose_save(draft_id: int, request: Request) -> JSONResponse:
     return JSONResponse(draft.to_json())
 
 
+def _retarget(resp: HTMLResponse, target: str) -> HTMLResponse:
+    resp.headers["HX-Retarget"] = target
+    resp.headers["HX-Reswap"] = "outerHTML"
+    return resp
+
+
 @router.post("/{draft_id}/send", response_class=HTMLResponse)
 async def compose_send(draft_id: int, request: Request) -> HTMLResponse:
+    """The user's Send. Saves the form first, then queues it (or asks to confirm warnings,
+    or says why sending is off). The answer shows "Sending in N s… Undo"."""
     svc = compose_service(request)
     draft = svc.get(draft_id)
-    if not draft.sent:  # a repeated send of a sent draft just shows the same result
-        form = await _form(request)
-        if "version" in form:
-            version, changes = _changes(form)
-            try:
-                svc.update(draft_id, version, changes)
-            except DraftConflict as exc:
-                resp = render(
-                    request,
-                    "compose/conflict.html",
-                    {"message": str(exc), "current_json": json.dumps(exc.current.to_json())},
-                )
-                resp.headers["HX-Retarget"] = "#compose-conflict"
-                resp.headers["HX-Reswap"] = "outerHTML"
-                return resp
-    result = svc.send(draft_id)
+    form = await _form(request)
+    # A repeated send of a sent draft just shows the same result.
+    if not draft.sent and "version" in form:
+        version, changes = _changes(form)
+        try:
+            svc.update(draft_id, version, changes)
+        except DraftConflict as exc:
+            resp = render(
+                request,
+                "compose/conflict.html",
+                {"message": str(exc), "current_json": json.dumps(exc.current.to_json())},
+            )
+            return _retarget(resp, "#compose-conflict")
+    intent = user_send_intent(request, "compose", form.get("confirm"))
+    try:
+        result = svc.send(draft_id, intent)
+    except ConfirmationRequired as exc:
+        resp = render(
+            request,
+            "compose/confirm.html",
+            {"warnings": exc.warnings, "token": exc.token, "draft": svc.get(draft_id)},
+        )
+        return _retarget(resp, "#send-confirm")
+    except SendingDisabled as exc:
+        resp = render(request, "compose/blocked.html", {"blocked_reason": str(exc)})
+        return _retarget(resp, "#compose-send-blocked")
     resp = render(
-        request, "compose/sent.html", {**_context(svc, svc.get(draft_id)), "result": result}
+        request,
+        "compose/sent.html",
+        {**_context(request, svc, svc.get(draft_id)), "result": result},
     )
     resp.headers["HX-Trigger"] = "draft-sent"
+    return resp
+
+
+@router.post("/{draft_id}/undo", response_class=HTMLResponse)
+def compose_undo(draft_id: int, request: Request) -> HTMLResponse:
+    """Undo send: the draft opens again exactly as it was sent. Too late: says so."""
+    svc = compose_service(request)
+    try:
+        draft = svc.undo_send(draft_id)
+    except TooLateToUndo as exc:
+        ctx = {**_context(request, svc, svc.get(draft_id)), "too_late": str(exc)}
+        return render(request, "compose/sent.html", ctx)
+    ctx = {
+        **_context(request, svc, draft),
+        "notice": "Sending cancelled. Your message is a draft again.",
+    }
+    resp = render(request, "compose/form.html", ctx)
+    resp.headers["HX-Trigger"] = "send-undone"
     return resp
 
 

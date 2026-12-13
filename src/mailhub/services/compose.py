@@ -14,6 +14,7 @@ import contextlib
 import hashlib
 import logging
 import re
+import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -27,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from mailhub.clock import Clock
+from mailhub.domain.activity import describe_message, quoted
 from mailhub.domain.compose import Draft as OutgoingDraft
 from mailhub.domain.compose import InlineImage, signature_block
 from mailhub.domain.errors import Conflict, NotFound, ValidationError
@@ -54,11 +56,32 @@ from mailhub.domain.richtext import (
     text_to_html,
 )
 from mailhub.domain.scope import AccountScope
+from mailhub.domain.send_safety import (
+    ConfirmationRequired,
+    OutgoingCheck,
+    SendIntent,
+    SendSettings,
+    SendWarning,
+    confirm_token,
+    domain_of,
+    require_intent,
+    send_warnings,
+    token_matches,
+)
 from mailhub.services.mail_actions import MailActions
 from mailhub.services.reader import inline_images, normalize_cid
-from mailhub.storage.models import Account, DraftImage, Folder, Message, MessageBody
+from mailhub.storage.models import (
+    Account,
+    DraftImage,
+    Folder,
+    Message,
+    MessageBody,
+    OperationStatus,
+    PendingOperation,
+)
 from mailhub.storage.models import Draft as DraftRow
 from mailhub.storage.repos import AccountRepo, SettingsRepo
+from mailhub.storage.send_audit import account_label
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +101,9 @@ IMAGE_MAGIC: dict[str, tuple[bytes, ...]] = {
     "image/gif": (b"GIF87a", b"GIF89a"),
     "image/webp": (b"RIFF",),
 }
+# Signs "Send anyway" confirmations (draft id, version, warnings). New on every start: a
+# confirmation from before a restart is simply asked again.
+CONFIRM_KEY = secrets.token_bytes(32)
 
 
 @dataclass(frozen=True)
@@ -139,6 +165,12 @@ class SendResult:
     account_id: int
     message_id: str
     status: str = "queued"
+    not_before: datetime | None = None  # end of the undo window
+    undo_seconds: int = 0  # left in the undo window when this result was made
+
+    @property
+    def can_undo(self) -> bool:
+        return self.status == "queued" and self.undo_seconds > 0
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -146,6 +178,8 @@ class SendResult:
             "account_id": self.account_id,
             "message_id": self.message_id,
             "status": self.status,
+            "not_before": self.not_before.isoformat() if self.not_before else None,
+            "undo_seconds": self.undo_seconds,
         }
 
 
@@ -368,7 +402,13 @@ class ComposeService:
                 d.body_html = sanitize_outgoing_html(body, on_image=self._image_hook(s, d.id))
                 d.body_text = html_to_plain(d.body_html)
             s.flush()
-            return _view(d)
+            view = _view(d)
+            label = account_label(account)
+        activity = getattr(self._actions, "activity", None)
+        if activity is not None:
+            what = describe_message(original.subject, original.from_addr) if original else ""
+            activity.record(fields.mode if original else "compose", what, account=label)
+        return view
 
     @staticmethod
     def _prefill(
@@ -667,9 +707,15 @@ class ComposeService:
 
     # -- sending -----------------------------------------------------------------------------
 
-    def send(self, draft_id: int) -> SendResult:
+    def send(self, draft_id: int, intent: SendIntent) -> SendResult:
         """Queue the draft from exactly its chosen account. Idempotent: repeating it (double
-        click, retry after a timeout) returns the same result and queues nothing new."""
+        click, retry after a timeout) returns the same result and queues nothing new.
+
+        ``intent`` is the user's Send action (made only by the Send request handlers). If the
+        draft has warnings (external recipients, many recipients, a missing attachment, no
+        subject, another account than the original's), ``ConfirmationRequired`` is raised
+        unless ``intent.confirm`` confirms exactly these warnings for this draft version."""
+        require_intent(intent, self._clock.now())
         reserved_here = False
         with self._sessions() as s, s.begin():
             d = s.get(DraftRow, draft_id)
@@ -680,6 +726,13 @@ class ComposeService:
                 raise NotFound("sending account not found")
             if d.sent_message_id is None:
                 self._validate_for_send(d)
+                settings = SettingsRepo(s).send_settings()
+                if settings.blocked(d.account_id) is None:  # else MailActions refuses it
+                    warnings = self._warnings(s, d, account, settings)
+                    if warnings:
+                        expected = confirm_token(CONFIRM_KEY, d.id, d.version, warnings)
+                        if not token_matches(intent.confirm, expected):
+                            raise ConfirmationRequired(warnings, expected)
                 domain = account.email.rsplit("@", 1)[-1] or "mailhub.local"
                 mid = make_msgid(domain=domain)
                 res = s.execute(
@@ -727,7 +780,7 @@ class ComposeService:
                     out.references = refs
             account_id = account.id
         try:
-            self._actions.send(account_id, out)
+            self._actions.send(account_id, out, intent, draft_id=draft_id)
         except IntegrityError:
             # A concurrent identical send inserted the same outbox row first.
             log.info("draft %s: send already queued", draft_id)
@@ -735,7 +788,96 @@ class ComposeService:
             if reserved_here:
                 self._release(draft_id, mid)
             raise
-        return SendResult(draft_id=draft_id, account_id=account_id, message_id=mid)
+        return self.send_state(draft_id) or SendResult(draft_id, account_id, mid)
+
+    def send_state(self, draft_id: int) -> SendResult | None:
+        """Where a sent draft is: queued (with the undo window left), sending, sent, failed.
+        None if the draft is not sent (or was undone)."""
+        with self._sessions() as s:
+            d = s.get(DraftRow, draft_id)
+            if d is None or d.sent_message_id is None:
+                return None
+            op = s.scalar(
+                select(PendingOperation).where(
+                    PendingOperation.idempotency_key == f"send:{d.sent_message_id}"
+                )
+            )
+            if op is None:
+                return SendResult(draft_id, d.account_id, d.sent_message_id, "unknown")
+            now = self._clock.now()
+            left = 0
+            if op.not_before is not None and op.status == OperationStatus.QUEUED:
+                left = max(0, int((op.not_before - now).total_seconds() + 0.999))
+            status = {
+                OperationStatus.QUEUED: "queued" if op.attempts == 0 else "retrying",
+                OperationStatus.IN_FLIGHT: "sending",
+                OperationStatus.DONE: "sent",
+                OperationStatus.FAILED: "failed",
+                OperationStatus.CONFLICT: "failed",
+            }[op.status]
+            return SendResult(
+                draft_id, op.account_id, d.sent_message_id, status, op.not_before, left
+            )
+
+    def undo_send(self, draft_id: int) -> DraftView:
+        """Undo: take the queued send out of the outbox and reopen the draft as it was.
+        Raises ``TooLateToUndo`` once the message is being sent or was sent."""
+        with self._sessions() as s, s.begin():
+            d = s.get(DraftRow, draft_id)
+            if d is None:
+                raise NotFound("draft not found")
+            if d.sent_message_id is None:
+                return _view(d)  # already undone (double click)
+            self._actions.cancel_send_in(s, d.sent_message_id)
+            s.execute(
+                update(DraftRow)
+                .where(DraftRow.id == draft_id)
+                .values(sent_message_id=None)
+                .execution_options(synchronize_session=False)
+            )
+            s.expire(d)
+            view = _view(d)
+            label = account_label(s.get(Account, d.account_id))
+        activity = getattr(self._actions, "activity", None)
+        if activity is not None:
+            activity.record("undo_send", f"{quoted(view.subject)}  (back to drafts)", account=label)
+        return view
+
+    def warnings(self, draft_id: int) -> list[SendWarning]:
+        """The confirmation reasons the draft has now (for showing them early)."""
+        with self._sessions() as s:
+            d = s.get(DraftRow, draft_id)
+            if d is None:
+                raise NotFound("draft not found")
+            account = s.get(Account, d.account_id)
+            if account is None:
+                raise NotFound("sending account not found")
+            return self._warnings(s, d, account, SettingsRepo(s).send_settings())
+
+    @staticmethod
+    def _warnings(
+        s: Session, d: DraftRow, account: Account, settings: SendSettings
+    ) -> list[SendWarning]:
+        own = {domain_of(a.email) for a in AccountRepo(s).list(AccountScope.all())}
+        original_account: Account | None = None
+        if d.mode in REPLY_MODES and d.reply_to_message_id is not None:
+            orig = s.get(Message, d.reply_to_message_id)
+            if orig is not None:
+                original_account = s.get(Account, orig.account_id)
+        check = OutgoingCheck(
+            to=[a.email for a in parse_addresses(d.to_addrs)],
+            cc=[a.email for a in parse_addresses(d.cc_addrs)],
+            bcc=[a.email for a in parse_addresses(d.bcc_addrs)],
+            subject=d.subject,
+            body_text=d.body_text,
+            has_attachments=False,  # drafts carry inline images only, no attachments yet
+            own_domains=frozenset(x for x in own if x),
+            from_account_id=d.account_id,
+            original_account_id=original_account.id if original_account else None,
+            from_label=account.email,
+            original_label=original_account.email if original_account else "",
+        )
+        return send_warnings(check, settings)
 
     @staticmethod
     def _validate_for_send(d: DraftRow) -> None:

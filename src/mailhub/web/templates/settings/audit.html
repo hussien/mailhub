@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Sent audit · mailhub{% endblock %}
+{% block sidebar %}<div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>{% endblock %}
+{% block main %}
+<section class="settings-page" aria-labelledby="audit-title">
+  {% include "settings/_nav.html" %}
+  <h1 id="audit-title">Sent audit</h1>
+  <p class="muted">Every send attempt and what happened to it. Times are local time.</p>
+  <form class="audit-filters" method="get" action="/ui/settings/sent-audit">
+    <label>Account
+      <select name="account">
+        <option value="">All accounts</option>
+        {% for a in accounts %}<option value="{{ a.id }}"{% if f.account == a.id|string %} selected{% endif %}>{{ a.display_name }}</option>{% endfor %}
+      </select></label>
+    <label>Status
+      <select name="status">
+        <option value="">Any</option>
+        {% for st in statuses %}<option value="{{ st }}"{% if f.status == st %} selected{% endif %}>{{ st }}</option>{% endfor %}
+      </select></label>
+    <label>Address, subject or Message-ID <input type="search" name="q" value="{{ f.q }}" maxlength="200"></label>
+    <label>From <input type="date" name="since" value="{{ f.since }}"></label>
+    <label>To <input type="date" name="until" value="{{ f.until }}"></label>
+    <button type="submit">Filter</button>
+  </form>
+  {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+  {% if entries %}
+  <table class="audit-table" id="audit-table">
+    <thead><tr><th scope="col">Time</th><th scope="col">Account / From</th><th scope="col">Recipients</th><th scope="col">Subject / Message-ID</th><th scope="col">Trigger</th><th scope="col">Status</th></tr></thead>
+    <tbody>
+    {% for e in entries %}
+    <tr data-audit-id="{{ e.id }}" data-status="{{ e.status }}">
+      <td>{{ local_time(e.created_at) }}</td>
+      <td>{{ e.account }}<br><span class="muted">{{ e.from_addr }}</span></td>
+      <td>
+        {% if e.to %}<div>To ({{ e.to|length }}): {{ e.to|join(", ") }}</div>{% endif %}
+        {% if e.cc %}<div>Cc ({{ e.cc|length }}): {{ e.cc|join(", ") }}</div>{% endif %}
+        {% if e.bcc %}<div>Bcc ({{ e.bcc|length }}): {{ e.bcc|join(", ") }}</div>{% endif %}
+      </td>
+      <td>{{ e.subject or "(no subject)" }}<br><span class="muted small">{{ e.message_id }}</span></td>
+      <td>{{ e.trigger }}</td>
+      <td><span class="audit-status st-{{ e.status }}">{{ e.status }}</span>{% if e.note %}<br><span class="muted small">{{ e.note }}</span>{% endif %}
+        <details><summary>History</summary>
+          <ol class="audit-history">{% for h in e.history %}<li>{{ local_iso(h.at) }} {{ h.status }}{% if h.note %}: {{ h.note }}{% endif %}</li>{% endfor %}</ol>
+        </details>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">No send attempts{% if f.account or f.status or f.q or f.since or f.until %} match these filters{% endif %}.</p>
+  {% endif %}
+</section>
+{% endblock %}

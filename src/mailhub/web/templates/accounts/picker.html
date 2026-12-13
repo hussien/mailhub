@@ -1,7 +1,7 @@
 {# Account picker (loaded into #account-picker). Reloads itself after account changes. #}
 <div class="picker"
      hx-get="/ui/accounts/picker?changed=1{% if web_open %}&amp;web_open={{ web_open }}{% endif %}"
-     hx-trigger="accounts-changed from:body, sse:account.removed, sse:web.accounts"
+     hx-trigger="accounts-changed from:body, sse:account.removed, sse:web.accounts, sse:send.alert, sse:send.held, sse:send.failed"
      hx-target="this" hx-swap="outerHTML"
      x-data="{ blocked: false,
                guard(e) {
@@ -10,7 +10,7 @@
                  } else { this.blocked = false; }
                } }">
   {% for n in notices %}
-  <div class="banner warn picker-notice" role="status" data-notice-id="{{ n.id }}">
+  <div class="banner {{ 'error' if n.kind == 'send.alert' else 'warn' }} picker-notice" role="{{ 'alert' if n.kind == 'send.alert' else 'status' }}" data-notice-id="{{ n.id }}" data-notice-kind="{{ n.kind }}">
     <span>{{ n.message }}</span>
     <button type="button" class="link" hx-post="/ui/accounts/notices/{{ n.id }}/dismiss">Dismiss</button>
   </div>

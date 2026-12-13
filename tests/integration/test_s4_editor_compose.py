@@ -6,7 +6,7 @@ idempotent send (T-OUT-04) rules for HTML drafts."""
 from __future__ import annotations
 
 import base64
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email import message_from_bytes, policy
 from email.message import EmailMessage
 from email.utils import make_msgid
@@ -21,6 +21,7 @@ from mailhub.domain.errors import NotFound, ValidationError
 from mailhub.services.compose import ComposeService, DraftChanges, DraftFields
 from mailhub.storage.models import Account, AccountKind, DraftImage, Folder, Message, MessageBody
 from mailhub.storage.models import Draft as DraftRow
+from tests.fixtures.send import api_send, send_confirmed
 from tests.greenmail import GreenMail
 from tests.integration.conftest import Hub
 from tests.integration.test_s1_accounts import add
@@ -61,6 +62,7 @@ def _hostile_gone(html: str) -> None:
 
 
 async def _deliver(hub: Hub, greenmail: GreenMail, account_id: int, rcpt: Any) -> EmailMessage:
+    hub.clock.advance(timedelta(seconds=11))  # past the undo window (10 s by default)
     await hub.sync(account_id)
     (raw,) = greenmail.fetch_all(rcpt)
     return parsed(raw)
@@ -88,7 +90,7 @@ async def test_t_mail_07_html_draft_sent_as_alternative_with_inline_image(
     d = svc.update(d.id, d.version, DraftChanges(to=[rcpt.email], subject="Rich", body_html=html))
     assert d.body_html is not None and f'src="cid:{cid}"' in d.body_html
     assert "Bold and italic" in d.body_text and "- one" in d.body_text and ARABIC in d.body_text
-    result = svc.send(d.id)
+    result = send_confirmed(svc, d.id)
 
     m = await _deliver(hub, greenmail, a, rcpt)
     assert m["Message-ID"] == result.message_id
@@ -116,7 +118,7 @@ async def test_s4_editor_unreferenced_images_are_not_sent_and_text_only_stays_pl
     d = svc.new_draft(a)
     svc.add_image(d.id, "image/gif", GIF)  # pasted, then deleted from the text
     d = svc.update(d.id, 1, DraftChanges(to=[rcpt.email], body_html="<div>no images</div>"))
-    svc.send(d.id)
+    send_confirmed(svc, d.id)
     m = await _deliver(hub, greenmail, a, rcpt)
     assert m.get_content_type() == "multipart/alternative"
     assert [p.get_content_type() for p in m.get_payload()] == ["text/plain", "text/html"]  # type: ignore[union-attr]
@@ -125,10 +127,8 @@ async def test_s4_editor_unreferenced_images_are_not_sent_and_text_only_stays_pl
     d2 = svc.new_draft(a)
     d2 = svc.update(d2.id, 1, DraftChanges(to=[rcpt2.email], body_text="just text"))
     assert d2.body_html is None  # plain-text mode
-    svc.send(d2.id)
-    await hub.sync(a)
-    (raw,) = greenmail.fetch_all(rcpt2)
-    m2 = parsed(raw)
+    send_confirmed(svc, d2.id)
+    m2 = await _deliver(hub, greenmail, a, rcpt2)
     assert m2.get_content_type() == "text/plain" and m2.get_content().strip() == "just text"
 
 
@@ -149,7 +149,7 @@ async def test_t_sec_04_hostile_html_cleaned_before_storage_and_before_sending(
         row = s.get(DraftRow, d.id)
         assert row is not None
         row.body_html = HOSTILE + '<img src="cid:not-ours@x">'
-    svc.send(d.id)
+    send_confirmed(svc, d.id)
     m = await _deliver(hub, greenmail, a, rcpt)
     html_part = m.get_body(("html",))
     assert html_part is not None
@@ -359,7 +359,7 @@ def test_s4_editor_image_upload_route(app: FastAPI, browser: TestClient) -> None
     assert 'aria-pressed="true"' in page.split('data-ed="plain"')[1][:80]
     assert "&lt;div dir=&#34;auto&#34;&gt;plain now&lt;/div&gt;" in page
 
-    browser.post(f"/api/v1/drafts/{draft_id}/send")
+    api_send(browser, draft_id)
     late = browser.post(url, content=GIF, headers={"Content-Type": "image/gif"})
     assert late.status_code == 400 and "already sent" in late.json()["message"]
 
@@ -424,7 +424,7 @@ def test_t_out_04_html_draft_send_twice_queues_one_message(
             "body_html": f'<div dir="rtl">{ARABIC}</div>',
         },
     ).json()
-    first = browser.post(f"/api/v1/drafts/{d['id']}/send")
+    first = api_send(browser, d["id"])
     again = browser.post(f"/api/v1/drafts/{d['id']}/send")
     assert first.json() == again.json()
     (op,) = ops(app.state.mh.sessions)

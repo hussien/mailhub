@@ -22,7 +22,7 @@ TAG_COUNTS_CHANGED = "tag-counts-changed"  # only the sidebar counts (the list r
 
 def tag_service(request: Request) -> TagService:
     mh = request.app.state.mh
-    return TagService(mh.sessions, mh.clock, mh.bus)
+    return TagService(mh.sessions, mh.clock, mh.bus, mh.activity)
 
 
 def reader_tag_context(

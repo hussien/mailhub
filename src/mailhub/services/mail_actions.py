@@ -9,18 +9,36 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from mailhub.clock import Clock
+from mailhub.domain.activity import quoted
 from mailhub.domain.compose import Draft, build_message, recipients
-from mailhub.domain.errors import NotFound, ValidationError
-from mailhub.storage import fts
-from mailhub.storage.models import Account, Folder, Message
+from mailhub.domain.errors import Conflict, NotFound, ValidationError
+from mailhub.domain.recipients import parse_addresses
+from mailhub.domain.send_safety import SendingDisabled, SendNotAuthorized, require_intent
+from mailhub.services.activity import ActivityLog, recipients_text
+from mailhub.storage import fts, send_audit
+from mailhub.storage.models import (
+    Account,
+    Folder,
+    Message,
+    OperationStatus,
+    PendingOperation,
+    SendAudit,
+    SendStatus,
+)
+from mailhub.storage.repos import SettingsRepo
 from mailhub.storage.tagkeep import retain_tags
 from mailhub.sync.apply import PENDING_PREFIX
 from mailhub.sync.outbox import enqueue, send_payload
+
+if TYPE_CHECKING:
+    from mailhub.domain.send_safety import SendIntent
 
 _FIELD = {
     "flag": ("is_flagged", True),
@@ -63,16 +81,30 @@ def _remote(msgs: Sequence[Message]) -> list[Message]:
     return [m for m in msgs if not m.remote_id.startswith(PENDING_PREFIX)]
 
 
+class TooLateToUndo(Conflict):
+    """Undo after the message left the undo window and is being sent (or was sent)."""
+
+
+def _addresses(values: Sequence[str]) -> list[str]:
+    return [a.email for a in parse_addresses(list(values))]
+
+
 class MailActions:
     def __init__(
         self,
         sessions: sessionmaker[Session],
         clock: Clock,
         on_queued: Callable[[int], None] | None = None,
+        activity: ActivityLog | None = None,
     ) -> None:
         self._sessions = sessions
         self._clock = clock
         self._on_queued = on_queued
+        self.activity = activity
+
+    def _log(self, action: str, message_ids: Sequence[int], extra: str = "") -> None:
+        if self.activity is not None:
+            self.activity.messages(action, message_ids, extra)
 
     def _queued(self, account_ids: Iterable[int]) -> None:
         """Called after commit: lets the account's worker send the new outbox rows now."""
@@ -120,7 +152,8 @@ class MailActions:
             op_ids.append(op.id)
         return op_ids
 
-    def set_state(self, message_ids: Sequence[int], kind: str) -> list[int]:
+    def set_state(self, message_ids: Sequence[int], kind: str, *, quiet: bool = False) -> list[int]:
+        """``quiet``: not written to the activity log (the caller logs it, e.g. "Read")."""
         if kind not in _FIELD:
             raise ValidationError(f"unknown action {kind!r}")
         with self._sessions() as s, s.begin():
@@ -129,6 +162,8 @@ class MailActions:
             op_ids = self._set_state_in(s, msgs, kind)
         if op_ids:
             self._queued(accounts)
+        if not quiet:
+            self._log(kind, message_ids)
         return op_ids
 
     def _move_in(self, s: Session, msgs: Sequence[Message], target: Folder) -> list[int]:
@@ -175,9 +210,16 @@ class MailActions:
             if target is None or target.gone:
                 raise NotFound("target folder not found")
             account_id = target.account_id
+            role, name = target.role, target.name
             op_ids = self._move_in(s, self._messages(s, message_ids), target)
         if op_ids:
             self._queued([account_id])
+        if role == "archive":
+            self._log("archive", message_ids)
+        elif role == "trash":
+            self._log("delete", message_ids)
+        else:
+            self._log("move", message_ids, f"to {name}")
         return op_ids
 
     def _role_folder(self, s: Session, account_id: int, role: str) -> Folder | None:
@@ -232,6 +274,7 @@ class MailActions:
         if len(ids) > MAX_BULK:
             raise ValidationError(f"at most {MAX_BULK} messages at once")
         result = BulkResult(action)
+        planned = self.activity.describe(action, ids) if self.activity is not None else []
         with self._sessions() as s, s.begin():
             rows = list(s.scalars(select(Message).where(Message.id.in_(ids))).all())
             found = {m.id for m in rows}
@@ -256,10 +299,31 @@ class MailActions:
                 except ValidationError as exc:
                     outcome.error = str(exc)
         self._queued(o.account_id for o in result.accounts if o.op_ids)
+        if self.activity is not None:
+            ok = {o.account_id for o in result.accounts if o.error is None}
+            self.activity.record_many((a, d, n) for aid, a, d, n in planned if aid in ok)
         return result
 
-    def send(self, account_id: int, draft: Draft) -> str:
-        """Queue a message for sending from exactly this account. Returns its Message-ID."""
+    def send(
+        self,
+        account_id: int,
+        draft: Draft,
+        intent: SendIntent,
+        *,
+        draft_id: int | None = None,
+    ) -> str:
+        """Queue a message for sending from exactly this account. Returns its Message-ID.
+
+        Only an explicit user action may send: ``intent`` must be the ``SendIntent`` the
+        Send request handler made (``mailhub.web.send_intent``); anything else is refused.
+        The row waits in the outbox for the undo delay (``not_before``). With sending turned
+        off (globally or for this account) nothing is queued and ``SendingDisabled`` is
+        raised. Repeating a send with the same Message-ID queues nothing new."""
+        now = self._clock.now()
+        checked = require_intent(intent, now)
+        refused: str | None = None
+        not_before = now
+        label = ""
         with self._sessions() as s, s.begin():
             account = s.get(Account, account_id)
             if account is None or account.is_web:
@@ -269,16 +333,113 @@ class MailActions:
             rcpts = recipients(draft)
             if not rcpts:
                 raise ValidationError("add at least one recipient")
-            msg = build_message(draft, now=self._clock.now())
+            msg = build_message(draft, now=now)
             mid = str(msg["Message-ID"])
-            del msg["Bcc"]
-            enqueue(
-                s,
-                account_id=account_id,
-                kind="send",
-                now=self._clock.now(),
-                idempotency_key=f"send:{mid}",
-                payload=send_payload(msg.as_bytes(), account.email, rcpts, mid),
-            )
+            if s.scalar(
+                select(PendingOperation.id).where(PendingOperation.idempotency_key == f"send:{mid}")
+            ):
+                return mid  # the same send again (double click, retry): nothing new
+            settings = SettingsRepo(s).send_settings()
+            refused = settings.blocked(account_id)
+            audit_args: dict[str, Any] = {
+                "account": account,
+                "trigger": checked.trigger,
+                "from_addr": account.email,
+                "to": _addresses(draft.to),
+                "cc": _addresses(draft.cc),
+                "bcc": _addresses(draft.bcc),
+                "subject": draft.subject,
+                "message_id": mid,
+                "draft_id": draft_id,
+            }
+            if refused is None:
+                if s.scalar(select(SendAudit.id).where(SendAudit.intent_token == checked.token)):
+                    raise SendNotAuthorized("this Send action was already used; press Send again")
+                not_before = now + timedelta(seconds=settings.undo_seconds)
+                del msg["Bcc"]
+                op = enqueue(
+                    s,
+                    account_id=account_id,
+                    kind="send",
+                    now=now,
+                    idempotency_key=f"send:{mid}",
+                    payload=send_payload(msg.as_bytes(), account.email, rcpts, mid),
+                    not_before=not_before,
+                    intent_token=checked.token,
+                )
+                if op is None:
+                    return mid  # a concurrent identical send queued it first
+                send_audit.record(
+                    s,
+                    now=now,
+                    status=SendStatus.QUEUED,
+                    op_id=op.id,
+                    intent_token=checked.token,
+                    not_before=not_before,
+                    note=f"undo window {settings.undo_seconds} s",
+                    **audit_args,
+                )
+                label = send_audit.account_label(account)
+        if refused is not None:
+            with self._sessions() as s, s.begin():
+                send_audit.record(
+                    s,
+                    now=now,
+                    status=SendStatus.REFUSED,
+                    note=refused,
+                    **{**audit_args, "account": s.get(Account, account_id)},
+                )
+            if self.activity is not None:
+                self.activity.record(
+                    "send_refused",
+                    f"{quoted(draft.subject)}  ({refused})",
+                    account=self.activity.account_name(account_id),
+                )
+            raise SendingDisabled(refused)
         self._queued([account_id])
+        if self.activity is not None:
+            wait = int((not_before - now).total_seconds())
+            when = f"  (goes out in {wait} s unless undone)" if wait else ""
+            if draft.in_reply_to:
+                when = "  (reply)" + when
+            self.activity.record(
+                "send",
+                f"{quoted(draft.subject)}  "
+                f"{recipients_text(audit_args['to'], audit_args['cc'], audit_args['bcc'])}{when}",
+                account=label,
+            )
         return mid
+
+    def cancel_send_in(self, s: Session, message_id: str) -> SendAudit | None:
+        """Take a queued send out of the outbox (Undo), in the caller's transaction.
+
+        Allowed while the row is queued and was never tried: inside the undo window, or held
+        because sending is off. Raises ``TooLateToUndo`` once it is in flight or done."""
+        op = s.scalar(
+            select(PendingOperation).where(PendingOperation.idempotency_key == f"send:{message_id}")
+        )
+        if op is None:
+            raise NotFound("this message is not waiting to be sent")
+        op_id, token = op.id, op.intent_token
+        res = s.execute(
+            delete(PendingOperation)
+            .where(
+                PendingOperation.id == op_id,
+                PendingOperation.status == OperationStatus.QUEUED,
+                PendingOperation.attempts == 0,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if res.rowcount != 1:  # type: ignore[attr-defined]
+            s.refresh(op)
+            if op.status == OperationStatus.DONE:
+                raise TooLateToUndo("Too late to undo: the message was already sent.")
+            if op.status in (OperationStatus.FAILED, OperationStatus.CONFLICT):
+                raise TooLateToUndo("Too late to undo: sending already failed (see Sent audit).")
+            raise TooLateToUndo("Too late to undo: the message is already being sent.")
+        audit = (
+            s.scalar(select(SendAudit).where(SendAudit.intent_token == token)) if token else None
+        )
+        if audit is not None:
+            send_audit.transition(s, audit, SendStatus.UNDONE, self._clock.now(), "undo")
+        return audit

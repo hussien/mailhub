@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from tests.e2e.conftest import put_sending
 from tests.e2e.test_s2_accounts import Apps, _api, apps, open_page  # noqa: F401
 from tests.greenmail import GreenMail, Mailbox
 
@@ -75,6 +76,8 @@ def test_journey_01_first_run_two_accounts_filter_and_reply(  # type: ignore[no-
     greenmail.deliver(work.email, _mail(home.email, work.email, "Budget draft"), sender=home.email)
 
     live = apps.start()
+    # A short undo window: the reply waits 5 s, then the worker wakes by itself and sends it.
+    put_sending(live, undo_seconds=5)
     page = open_page(live, "/")
 
     # 1. First run: a welcome prompt leads to the add-account form.
@@ -123,6 +126,9 @@ def test_journey_01_first_run_two_accounts_filter_and_reply(  # type: ignore[no-
     assert page.locator("#compose-to").input_value() == home.email
     page.fill("#compose-body", "Looks good to me.")
     page.click("#compose-send")
+    page.locator("#send-undo").wait_for()
+    assert "Sending in" in page.inner_text("#send-undo")
+    assert greenmail.count(home) == 1  # nothing leaves during the undo window
 
     # 6. The reply arrives from Work, and only Work's Sent folder has it.
     _wait_for(lambda: greenmail.count(home) == 2, what="reply delivered")

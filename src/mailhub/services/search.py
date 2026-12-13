@@ -40,6 +40,7 @@ from typing import Any
 from sqlalchemy import and_, exists, func, literal, literal_column, or_, select, table, true
 from sqlalchemy.orm import Session, aliased, sessionmaker
 
+from mailhub.domain.activity import describe_search
 from mailhub.domain.errors import AuthExpired, MailhubError, ValidationError
 from mailhub.domain.mime import html_to_text
 from mailhub.domain.scope import AccountScope
@@ -52,6 +53,7 @@ from mailhub.domain.search_query import (
     parse_query,
     snippet,
 )
+from mailhub.services.activity import ActivityLog
 from mailhub.services.mail import ROLES, MailService, MessageRow, safe_color
 from mailhub.storage.models import (
     Account,
@@ -168,6 +170,29 @@ def _fts_hits(expr: str) -> Any:
     )
 
 
+def _filter_words(f: SearchFilters) -> list[str]:
+    """The filters of a search, in words (for the activity log)."""
+    out = []
+    if f.from_:
+        out.append(f"from {f.from_}")
+    if f.to:
+        out.append(f"to {f.to}")
+    if f.after:
+        out.append(f"after {f.after:%Y-%m-%d}")
+    if f.before:
+        out.append(f"before {f.before:%Y-%m-%d}")
+    if f.folder:
+        out.append(f"folder {f.folder}")
+    for flag in ("unread", "flagged", "has_attachment"):
+        if getattr(f, flag):
+            out.append(flag.replace("_", " "))
+    if f.attachment_type:
+        out.append(f"attachment type {f.attachment_type}")
+    if f.tag_ids:
+        out.append(f"{len(f.tag_ids)} tag{'s' if len(f.tag_ids) > 1 else ''}")
+    return out
+
+
 class SearchService:
     def __init__(
         self,
@@ -175,10 +200,12 @@ class SearchService:
         searcher: ServerSearcher | None = None,
         *,
         server_timeout: float = SERVER_TIMEOUT,
+        activity: ActivityLog | None = None,
     ) -> None:
         self._sessions = sessions
         self._searcher = searcher
         self.server_timeout = server_timeout
+        self._activity = activity
 
     @staticmethod
     def tag_options(s: Session) -> list[tuple[int, str, str]]:
@@ -307,6 +334,12 @@ class SearchService:
         if more and items:
             last_hit = items[-1]
             nxt = _encode_cursor(last_hit.rank, last_hit.row.date, last_hit.row.id)
+        if self._activity is not None and not cursor:
+            self._activity.record(
+                "search",
+                describe_search(text or "", _filter_words(f), len(items), nxt is not None),
+                account=self._activity.scope_name(scope.ids),
+            )
         return SearchPage(items, nxt, parsed)
 
     def _hits(

@@ -1,0 +1,16 @@
+{# Sending on/off for one account (Send safety). "Sending disabled" makes the account read-only
+   for sending: Send is off in compose, the server refuses to queue, and queued messages wait. #}
+{% set sending = request.app.state.mh.send_safety.settings() %}
+{% set off = a.id in sending.disabled_accounts %}
+<form class="account-sending" id="account-sending-{{ a.id }}" hx-post="/ui/accounts/{{ a.id }}/sending"
+      hx-target="this" hx-swap="outerHTML" hx-disinherit="*">
+  <input type="hidden" name="disabled" value="{{ '0' if off else '1' }}">
+  {% if off %}
+  <span class="banner warn" role="status" data-sending-off>Sending disabled: this account cannot send.</span>
+  <button type="submit" data-sending-toggle>Turn sending on</button>
+  {% else %}
+  <span class="muted">Sending is on{% if sending.disabled %}, but turned off for all accounts in <a href="/ui/settings/sending">Settings → Sending</a>{% endif %}.</span>
+  <button type="submit" data-sending-toggle>Disable sending</button>
+  {% endif %}
+  {% if sending_message %}<span class="muted" role="status">{{ sending_message }}</span>{% endif %}
+</form>

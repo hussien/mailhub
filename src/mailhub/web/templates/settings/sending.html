@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Sending · mailhub{% endblock %}
+{% block sidebar %}<div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>{% endblock %}
+{% block main %}
+<section class="settings-page" aria-labelledby="sending-title">
+  {% include "settings/_nav.html" %}
+  <h1 id="sending-title">Sending</h1>
+  <p class="muted">Safeguards before mail leaves. mailhub only sends when you press Send.</p>
+  {% include "settings/_sending_form.html" %}
+</section>
+{% endblock %}

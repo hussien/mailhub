@@ -12,6 +12,7 @@ from mailhub.domain.compose import Draft
 from mailhub.domain.errors import AuthExpired, ValidationError
 from mailhub.storage.models import AccountState
 from tests.fixtures.mail import make_raw
+from tests.fixtures.send import send_now
 from tests.greenmail import GreenMail, Mailbox
 from tests.integration.conftest import Hub
 
@@ -109,7 +110,13 @@ async def test_t_acc_05_reauth_after_auth_expired(hub: Hub, greenmail: GreenMail
     assert acct is not None
     hub.secrets.set(acct.secret_ref, "revoked")
     await hub.worker(a).close()
-    hub.actions.send(a, Draft(from_addr=box.email, to=[box.email], subject="held", text="x"))
+    send_now(
+        hub.actions,
+        hub.sessions,
+        hub.clock,
+        a,
+        Draft(from_addr=box.email, to=[box.email], subject="held", text="x"),
+    )
 
     with pytest.raises(AuthExpired):
         await hub.sync(a)

@@ -71,3 +71,17 @@
 .compose-editor h1, .compose-editor h2, .compose-editor h3 { margin: 0.4em 0 0.2em; line-height: 1.25; }
 .compose-editor .mh-signature { color: GrayText; }
 .compose-plain[hidden] { display: none; }
+
+/* Send safety: undo banner, sending-disabled note, "Send anyway?" dialog. */
+.banner.info { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.send-undo { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
+.send-undo-text { font-weight: 600; }
+.compose-send-blocked { margin: 8px 0; border-radius: var(--radius); }
+.compose-notice { margin: 0 0 8px; }
+.send-confirm { max-width: 560px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--bg); color: var(--fg); padding: 16px 20px; }
+.send-confirm::backdrop { background: rgb(0 0 0 / 40%); }
+.send-confirm h2 { margin: 0 0 8px; font-size: 1.2em; }
+.send-confirm-list { margin: 8px 0 16px; padding-left: 20px; }
+.send-confirm-list li { margin: 4px 0; }
+.send-confirm-actions { display: flex; gap: 8px; justify-content: flex-end; }

@@ -101,7 +101,10 @@ def search_service(request: Request, timeout: float | None = None) -> SearchServ
 
     typed: ServerSearcher = searcher
     return SearchService(
-        mh.sessions, typed, server_timeout=SERVER_TIMEOUT if timeout is None else timeout
+        mh.sessions,
+        typed,
+        server_timeout=SERVER_TIMEOUT if timeout is None else timeout,
+        activity=mh.activity,
     )
 
 

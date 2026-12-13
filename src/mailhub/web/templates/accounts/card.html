@@ -59,6 +59,7 @@
            {% if a.notifications %}checked{% endif %}> Desktop notifications for new mail</label>
     <button type="submit" class="primary">Save</button>
   </form>
+  {% include "accounts/_sending.html" %}
 
   <div class="account-actions">
     {% if a.state == 'paused' %}

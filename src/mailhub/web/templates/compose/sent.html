@@ -1,9 +1,28 @@
+{# After Send: "Sending in N s… Undo" while the message waits in the outbox (undo window). #}
 <div class="compose compose-sent" id="compose-sent" data-draft-id="{{ draft.id }}"
      data-message-id="{{ draft.sent_message_id }}">
+  {% if too_late %}
+  <p class="banner warn" role="alert" id="send-too-late">{{ too_late }}</p>
+  {% elif result and result.can_undo %}
+  <div class="banner info send-undo" id="send-undo" role="status" data-undo-seconds="{{ result.undo_seconds }}" hx-disinherit="*">
+    <span class="send-undo-text">Sending in <span data-undo-count>{{ result.undo_seconds }}</span> s…</span>
+    <button type="button" class="primary" id="send-undo-btn"
+            hx-post="/ui/compose/{{ draft.id }}/undo" hx-target="#reader" hx-swap="innerHTML">Undo</button>
+  </div>
+  {% endif %}
   <p class="compose-sent-text">
     <span class="compose-swatch" aria-hidden="true" style="background-color: {{ account.color if account else '#999999' }}"></span>
+    {% if result and result.status == "sent" %}
+    Message sent from <strong>{{ account.label if account else "the chosen account" }}</strong>.
+    {% elif result and result.status == "failed" %}
+    Sending from <strong>{{ account.label if account else "the chosen account" }}</strong> failed. See Settings → Sent audit.
+    {% else %}
     Message queued for sending from <strong>{{ account.label if account else "the chosen account" }}</strong>.
     It goes out as soon as that account is online.
+    {% endif %}
   </p>
+  {% if blocked_reason and not (result and result.status == "sent") %}
+  <p class="banner warn" role="status">{{ blocked_reason }} It is held until sending is on again.</p>
+  {% endif %}
   <p class="compose-sent-subject">{{ draft.subject or "(no subject)" }}</p>
 </div>

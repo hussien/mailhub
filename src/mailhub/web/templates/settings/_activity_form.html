@@ -1,0 +1,15 @@
+<form id="activity-form" class="settings-form" hx-post="/ui/settings/activity"
+      hx-target="this" hx-swap="outerHTML" hx-disinherit="*">
+  {% if form_error %}<div class="banner error" role="alert">{{ form_error }}</div>{% endif %}
+  {% if saved %}<div class="banner ok" role="status">Saved.</div>{% endif %}
+  <fieldset>
+    <legend>Recording</legend>
+    <div class="row"><label class="check"><input type="checkbox" name="enabled" value="1"{% if enabled %} checked{% endif %}> Keep an activity log</label></div>
+    <div class="row">
+      <label class="check"><input type="radio" name="keep" value="all"{% if not keep_weeks %} checked{% endif %}> Keep all weeks</label>
+      <label class="check"><input type="radio" name="keep" value="n"{% if keep_weeks %} checked{% endif %}> Keep the last</label>
+      <input type="number" name="keep_weeks" min="1" max="520" value="{{ keep_weeks or 12 }}" aria-label="Weeks to keep"> weeks
+    </div>
+  </fieldset>
+  <div class="form-actions"><button type="submit" class="primary">Save</button></div>
+</form>

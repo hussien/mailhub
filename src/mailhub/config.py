@@ -47,6 +47,11 @@ class Settings:
         """Browser profiles (cookies, site data) of web accounts, one folder per account."""
         return self.data_dir / "web-profiles"
 
+    @property
+    def activity_dir(self) -> Path:
+        """Weekly activity log files (``2026-W50.log``)."""
+        return self.data_dir / "activity"
+
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         if os.name == "posix":

@@ -18,6 +18,7 @@ from mailhub.domain.compose import Draft
 from mailhub.providers.base import OutgoingMessage
 from mailhub.storage.models import AccountState, OperationStatus, PendingOperation
 from tests.fixtures.mail import make_raw
+from tests.fixtures.send import send_now
 from tests.greenmail import GreenMail
 from tests.integration.conftest import Hub
 from tests.integration.test_s1_accounts import add
@@ -36,7 +37,13 @@ async def test_t_out_03_send_cut_off_mid_flight_is_not_sent_twice(
     sender, rcpt = greenmail.new_mailbox(), greenmail.new_mailbox()
     a = await add(hub, sender)
     await hub.sync(a)
-    hub.actions.send(a, Draft(from_addr=sender.email, to=[rcpt.email], subject="once", text="hi"))
+    send_now(
+        hub.actions,
+        hub.sessions,
+        hub.clock,
+        a,
+        Draft(from_addr=sender.email, to=[rcpt.email], subject="once", text="hi"),
+    )
     op = ops(hub)[0]
 
     # The worker marked the row in flight and SMTP delivered it, then the worker was cancelled
@@ -107,7 +114,13 @@ async def test_t_out_queued_send_wakes_worker_without_waiting_for_poll(
         await asyncio.sleep(0.05)
     await asyncio.sleep(0.2)  # the worker is now waiting on its 300 s poll
 
-    hub.actions.send(a, Draft(from_addr=sender.email, to=[rcpt.email], subject="now", text="x"))
+    send_now(
+        hub.actions,
+        hub.sessions,
+        hub.clock,
+        a,
+        Draft(from_addr=sender.email, to=[rcpt.email], subject="now", text="x"),
+    )
     assert kicked == [a]
     for _ in range(200):
         if ops(hub)[0].status is OperationStatus.DONE:

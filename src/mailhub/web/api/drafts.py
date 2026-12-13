@@ -16,6 +16,7 @@ from mailhub.services.compose import (
     DraftView,
 )
 from mailhub.web.deps import Scope
+from mailhub.web.send_intent import user_send_intent
 
 router = APIRouter()
 
@@ -111,9 +112,35 @@ def patch_draft(draft_id: int, body: DraftPatch, request: Request) -> dict[str, 
         return conflict_response(exc)
 
 
+class SendIn(BaseModel):
+    # The "Send anyway" token from a 428 answer, after the user saw its warnings.
+    confirm: str | None = Field(default=None, max_length=100)
+
+
 @router.post("/drafts/{draft_id}/send")
-def send_draft(draft_id: int, request: Request) -> dict[str, Any]:
-    return compose_service(request).send(draft_id).to_json()
+def send_draft(draft_id: int, request: Request, body: SendIn | None = None) -> dict[str, Any]:
+    """Queue the draft (the user's Send action). Answers 428 with ``warnings`` and a
+    ``confirm`` token when the user must confirm first; 409 ``sending_disabled`` when sending
+    is turned off. The message waits for the undo delay (``undo_seconds``) before it leaves."""
+    intent = user_send_intent(request, "api", body.confirm if body else None)
+    return compose_service(request).send(draft_id, intent).to_json()
+
+
+@router.get("/drafts/{draft_id}/send-state")
+def send_state(draft_id: int, request: Request) -> dict[str, Any]:
+    state = compose_service(request).send_state(draft_id)
+    return state.to_json() if state else {"draft_id": draft_id, "status": "draft"}
+
+
+@router.post("/drafts/{draft_id}/undo")
+def undo_send(draft_id: int, request: Request) -> dict[str, Any]:
+    """Undo send: the draft comes back unchanged. 409 once it is too late."""
+    return _out(compose_service(request).undo_send(draft_id))
+
+
+@router.get("/drafts/{draft_id}/warnings")
+def draft_warnings(draft_id: int, request: Request) -> list[dict[str, str]]:
+    return [w.to_json() for w in compose_service(request).warnings(draft_id)]
 
 
 @router.delete("/drafts/{draft_id}", status_code=204)

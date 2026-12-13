@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from mailhub.storage.models import Draft, OperationStatus, PendingOperation
-from tests.e2e.conftest import TOKEN, LiveApp
+from tests.e2e.conftest import TOKEN, LiveApp, put_sending
 from tests.fixtures.mail import make_raw
 from tests.greenmail import GreenMail, Mailbox
 
@@ -69,6 +69,7 @@ def test_t_out_04_double_click_and_retry_send_once(
 ) -> None:
     sender, rcpt = greenmail.new_mailbox(), greenmail.new_mailbox()
     account_id = add_account(page, live_app, sender)
+    put_sending(live_app, undo_seconds=0)  # this test waits for delivery
     page.goto(live_app.base_url + "/")
     draft_id = open_compose(page)
     assert page.locator("#compose-from").input_value() == str(account_id)

@@ -4,6 +4,7 @@ two tabs), idempotent send (server side of T-OUT-04), compose pages, signatures 
 from __future__ import annotations
 
 import base64
+import re
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -33,6 +34,7 @@ from mailhub.storage.models import Draft as DraftRow
 from mailhub.storage.repos import SettingsRepo
 from tests.conftest import TOKEN, _client
 from tests.fixtures.mail import make_raw
+from tests.fixtures.send import api_send, send_confirmed, set_undo_seconds
 from tests.greenmail import GreenMail
 from tests.integration.conftest import Hub
 from tests.integration.test_s1_accounts import add
@@ -126,6 +128,7 @@ async def test_t_mail_04_reply_defaults_to_receiving_account_and_honours_switch(
     await hub.sync(b)
     (orig,) = hub.messages(b)
     svc = compose(hub)
+    set_undo_seconds(hub.sessions, 0)
 
     draft = await svc.reply_draft(orig.id, "reply")
     assert draft.account_id == b  # default From: the account that received it
@@ -134,7 +137,7 @@ async def test_t_mail_04_reply_defaults_to_receiving_account_and_honours_switch(
 
     draft = svc.update(draft.id, draft.version, DraftChanges(account_id=a))
     assert draft.account_id == a
-    result = svc.send(draft.id)
+    result = send_confirmed(svc, draft.id)
     assert result.account_id == a
     (op,) = ops(hub.sessions)
     assert op.account_id == a
@@ -272,7 +275,7 @@ def test_t_mail_06_service_conflict_after_send_and_unknown(mh: Any, seed: Any) -
     svc = ComposeService(mh.sessions, mh.clock, mh.actions)
     d = svc.new_draft(seed["a"])
     d = svc.update(d.id, 1, DraftChanges(to=["dan@ext.test"]))
-    svc.send(d.id)
+    send_confirmed(svc, d.id)
     with pytest.raises(DraftConflict, match="already sent") as exc:
         svc.update(d.id, d.version, DraftChanges(body_text="late edit"))
     assert exc.value.current.sent
@@ -288,7 +291,7 @@ def test_t_out_04_send_twice_queues_one_operation(browser: TestClient, mh: Any, 
         "/api/v1/drafts",
         json={"account_id": seed["b"], "to": ["Dan <dan@ext.test>"], "subject": "once"},
     ).json()
-    first = browser.post(f"/api/v1/drafts/{d['id']}/send")
+    first = api_send(browser, d["id"])
     again = browser.post(f"/api/v1/drafts/{d['id']}/send")  # retry after a timeout
     assert first.status_code == again.status_code == 200
     assert first.json() == again.json()
@@ -313,7 +316,7 @@ def test_t_out_04_concurrent_sends_queue_one_operation(mh: Any, seed: Any) -> No
     def go() -> None:
         try:
             barrier.wait()
-            results.append(svc.send(d.id).message_id)
+            results.append(send_confirmed(svc, d.id).message_id)
         except BaseException as exc:
             errors.append(exc)
 
@@ -340,14 +343,14 @@ def test_send_validation_releases_the_draft(browser: TestClient, mh: Any, seed: 
 
 def test_send_failure_after_reservation_releases_it(mh: Any, seed: Any) -> None:
     class Broken:
-        def send(self, *_: Any) -> str:
+        def send(self, *_: Any, **__: Any) -> str:
             raise ValidationError("smtp config missing")
 
     svc = ComposeService(mh.sessions, mh.clock, Broken())  # type: ignore[arg-type]
     d = svc.new_draft(seed["a"])
     svc.update(d.id, 1, DraftChanges(to=["dan@ext.test"]))
     with pytest.raises(ValidationError):
-        svc.send(d.id)
+        send_confirmed(svc, d.id)
     assert svc.get(d.id).sent_message_id is None
 
 
@@ -359,7 +362,7 @@ def test_send_threading_headers_and_bcc(mh: Any, seed: Any) -> None:
         assert row is not None
         row.mode, row.reply_to_message_id = "reply", seed["msg"]
         row.to_addrs, row.bcc_addrs = ["carol@ext.test"], ["hidden@ext.test"]
-    svc.send(d.id)
+    send_confirmed(svc, d.id)
     (op,) = ops(mh.sessions)
     m = parsed(base64.b64decode(op.payload["raw"]))
     assert m["In-Reply-To"] == "<orig@ext.test>"
@@ -496,6 +499,13 @@ def test_compose_page_send_and_reopen(browser: TestClient, mh: Any, seed: Any) -
         "body_text": "Hi\r\nthere",
     }
     headers = {**hx, "Content-Type": "application/x-www-form-urlencoded"}
+    # External recipients: the server asks to confirm first and queues nothing.
+    ask = browser.post(f"/ui/compose/{draft_id}/send", data=form, headers=headers)
+    assert ask.status_code == 200 and ask.headers["HX-Retarget"] == "#send-confirm"
+    assert "outside your organization" in ask.text and ops(mh.sessions) == []
+    token = re.search(r'"confirm": "([0-9a-f]+)"', ask.text)
+    assert token is not None
+    form = {**form, "confirm": token.group(1)}
     r1 = browser.post(f"/ui/compose/{draft_id}/send", data=form, headers=headers)
     r2 = browser.post(f"/ui/compose/{draft_id}/send", data=form, headers=headers)
     assert r1.status_code == r2.status_code == 200

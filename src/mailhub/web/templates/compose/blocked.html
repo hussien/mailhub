@@ -1,0 +1,3 @@
+{# Why Send is off (sending disabled globally or for the From account). compose.js updates it
+   when the From account changes; the server answers with it when it refuses a send. #}
+<p class="banner warn compose-send-blocked" id="compose-send-blocked" role="status"{% if not blocked_reason %} hidden{% endif %}>{{ blocked_reason }}</p>

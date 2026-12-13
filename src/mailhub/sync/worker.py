@@ -295,7 +295,7 @@ class AccountWorker:
                 if watcher is None or watcher.done():
                     watcher = asyncio.create_task(self._watch_inbox(hint))
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(hint.wait(), OTHER_FOLDERS_POLL)
+                    await asyncio.wait_for(hint.wait(), self._wait_seconds())
                 hint.clear()
         finally:
             if watcher is not None:
@@ -303,6 +303,15 @@ class AccountWorker:
                 with contextlib.suppress(BaseException):
                     await watcher
             await self.close()
+
+    def _wait_seconds(self) -> float:
+        """Until the next poll, or until a queued send's undo window ends if that is sooner.
+        Waking early never sends early: the outbox checks ``not_before`` itself."""
+        due = self._outbox.next_wake(self.account_id)
+        if due is None:
+            return OTHER_FOLDERS_POLL
+        until = (due - self._clock.now()).total_seconds()
+        return min(OTHER_FOLDERS_POLL, max(0.05, until + 0.05))
 
     def kick(self) -> None:
         """Start a pass now (outbox work was queued). Safe to call from any thread."""

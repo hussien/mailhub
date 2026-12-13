@@ -92,11 +92,30 @@
   document.addEventListener("input", (e) => {
     if (e.target.closest && e.target.closest("#compose-form")) markDirty();
   });
+  // Sending disabled (globally or for the From account): Send is off, the reason is shown.
+  function updateBlocked(select) {
+    const btn = $("compose-send");
+    const note = $("compose-send-blocked");
+    let reasons = {};
+    try { reasons = JSON.parse(select.dataset.sendBlocked || "{}"); } catch (_) { /* none */ }
+    const reason = reasons[select.value] || "";
+    if (btn) {
+      btn.disabled = !!reason;
+      if (reason) btn.setAttribute("aria-describedby", "compose-send-blocked");
+      else btn.removeAttribute("aria-describedby");
+    }
+    if (note) {
+      note.textContent = reason;
+      note.hidden = !reason;
+    }
+  }
+
   document.addEventListener("change", (e) => {
     if (e.target.id !== "compose-from") return;
     const opt = e.target.selectedOptions[0];
     const sw = $("compose-swatch");
     if (opt && sw) sw.style.backgroundColor = opt.dataset.color || "";
+    updateBlocked(e.target);
     swapPending = true;
     markDirty();
     save();
@@ -170,6 +189,62 @@
       blocked = false;
     }
   });
+
+  // "Send anyway?" dialog: a modal (focus stays inside, Escape cancels); focus returns to Send.
+  function openConfirm() {
+    const dlg = $("send-confirm");
+    if (!dlg || !dlg.dataset.open || dlg.open) return;
+    delete dlg.dataset.open;
+    dlg.hidden = false;
+    dlg.addEventListener("close", () => {
+      // After the browser's own focus restore (and htmx re-enabling the button).
+      setTimeout(() => {
+        const send = $("compose-send");
+        if (send) send.focus();
+      }, 0);
+    });
+    if (typeof dlg.showModal === "function") dlg.showModal();
+    else dlg.setAttribute("open", "");
+    status("Please confirm");
+  }
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    if (!(t instanceof Element) || !t.closest("[data-send-confirm-close]")) return;
+    const dlg = $("send-confirm");
+    if (dlg && dlg.open) dlg.close();
+    status("Not sent");
+  });
+
+  // "Sending in N s… Undo": count down; when it reaches 0 the message is on its way.
+  function startUndoCountdown() {
+    const box = $("send-undo");
+    if (!box || box.dataset.started) return;
+    box.dataset.started = "1";
+    let left = Number(box.dataset.undoSeconds) || 0;
+    const count = box.querySelector("[data-undo-count]");
+    const timer = setInterval(() => {
+      if (!document.body.contains(box)) { clearInterval(timer); return; }
+      left -= 1;
+      if (left > 0) {
+        if (count) count.textContent = String(left);
+        return;
+      }
+      clearInterval(timer);
+      const text = box.querySelector(".send-undo-text");
+      if (text) text.textContent = "Sending now…";
+      const btn = $("send-undo-btn");
+      if (btn) btn.hidden = true;
+      box.dataset.done = "1";
+    }, 1000);
+  }
+
+  function afterContent() {
+    openConfirm();
+    startUndoCountdown();
+  }
+  document.addEventListener("htmx:afterSettle", afterContent);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", afterContent);
+  else afterContent();
 
   // Leaving the form (another message opened in #reader): save what is pending.
   document.addEventListener("htmx:beforeSwap", (e) => {

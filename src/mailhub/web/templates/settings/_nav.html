@@ -1,0 +1,6 @@
+<nav class="settings-nav" aria-label="Settings">
+  <a href="/ui/settings/appearance"{% if nav == "appearance" %} aria-current="page"{% endif %}>Appearance</a>
+  <a href="/ui/settings/sending"{% if nav == "sending" %} aria-current="page"{% endif %}>Sending</a>
+  <a href="/ui/settings/sent-audit"{% if nav == "audit" %} aria-current="page"{% endif %}>Sent audit</a>
+  <a href="/ui/settings/activity"{% if nav == "activity" %} aria-current="page"{% endif %}>Activity</a>
+</nav>

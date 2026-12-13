@@ -22,6 +22,7 @@ from mailhub.domain.errors import NotFound, ValidationError
 from mailhub.events import EventBus
 from mailhub.providers.imap_smtp.config import ImapSmtpConfig, normalize_password
 from mailhub.security.secrets import SecretStore, new_secret_ref
+from mailhub.services.activity import ActivityLog
 from mailhub.storage import fts
 from mailhub.storage.models import (
     Account,
@@ -197,6 +198,13 @@ class AccountService:
         # desktop window runs it owns them and deletes a removed account's profile itself.
         self.web_profiles: Path | None = None
         self.desktop_attached = False
+        self.activity: ActivityLog | None = None  # set by the app
+
+    def _log(self, action: str, account_id: int | None, detail: str = "", name: str = "") -> None:
+        if self.activity is not None:
+            self.activity.record(
+                action, detail, account=name or self.activity.account_name(account_id)
+            )
 
     def password_for(self, account: Account) -> str | None:
         return self._secrets.get(account.secret_ref)
@@ -271,6 +279,8 @@ class AccountService:
             raise
         if start_sync:
             self._engine.start(account_id)
+        how = "Microsoft sign-in" if config.auth == "xoauth2" else "IMAP/SMTP"
+        self._log("account_added", account_id, f"account {config.email} ({how})")
         return AddResult(account_id, warning)
 
     def find_imap_account(self, email: str) -> int | None:
@@ -359,14 +369,18 @@ class AccountService:
             self._mail(s, account_id).state = AccountState.PAUSED
         await self._engine.stop(account_id)
         self._bus.publish("sync.status", account_id=account_id, state="paused")
+        self._log("account_paused", account_id, "syncing paused")
 
     async def resume(self, account_id: int, *, start_sync: bool = True) -> None:
         with self._sessions() as s, s.begin():
             a = self._mail(s, account_id)
-            if a.state is AccountState.PAUSED:
+            was_paused = a.state is AccountState.PAUSED
+            if was_paused:
                 a.state = AccountState.SYNCING
         if start_sync:
             self._engine.start(account_id)
+        if was_paused:
+            self._log("account_resumed", account_id, "syncing resumed")
 
     async def reauthenticate(
         self, account_id: int, password: str, *, start_sync: bool = True
@@ -418,6 +432,7 @@ class AccountService:
             # Nobody has the profile open: delete its cookies and site data now.
             shutil.rmtree(self.web_profiles / str(account_id), ignore_errors=True)
         self._bus.publish("account.removed", account_id=account_id, web=web)
+        self._log("account_removed", None, f"account {email}{' (web)' if web else ''}", name)
         return result
 
     def overview(self) -> list[AccountView]:
