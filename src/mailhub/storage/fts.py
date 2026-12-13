@@ -1,4 +1,9 @@
-"""Helpers for the message_fts full-text table (rowid = message.id)."""
+"""Helpers for the message_fts full-text table (rowid = message.id).
+
+Every column is stored through ``normalize_for_index`` (domain/search_query.py), the same
+normalizer queries go through, so Arabic with or without diacritics matches (SRCH-1). Snippets
+are cut from the original text in ``message``/``message_body``, never from this table.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +11,8 @@ from collections.abc import Iterable
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+
+from mailhub.domain.search_query import normalize_for_index
 
 
 def index_message(
@@ -26,11 +33,11 @@ def index_message(
         ),
         {
             "id": message_id,
-            "subject": subject,
-            "sender": sender,
-            "recipients": recipients,
-            "body": body,
-            "att": attachment_names,
+            "subject": normalize_for_index(subject),
+            "sender": normalize_for_index(sender),
+            "recipients": normalize_for_index(recipients),
+            "body": normalize_for_index(body),
+            "att": normalize_for_index(attachment_names),
         },
     )
 

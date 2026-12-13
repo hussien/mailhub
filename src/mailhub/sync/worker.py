@@ -14,9 +14,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from mailhub.clock import Clock
 from mailhub.domain.errors import AuthExpired, MailhubError, NotFound, RateLimited
+from mailhub.domain.search_query import ServerQuery
 from mailhub.events import EventBus
-from mailhub.providers.base import MailProvider, RemoteFolder
-from mailhub.storage.models import Account, AccountState, Folder, Notification
+from mailhub.providers.base import ChangeSet, MailProvider, RemoteFolder
+from mailhub.storage.models import Account, AccountState, Folder, Message, Notification
 from mailhub.sync.apply import apply_changeset, remove_folder_messages
 from mailhub.sync.backoff import CircuitBreaker
 from mailhub.sync.outbox import Outbox
@@ -90,6 +91,67 @@ class AccountWorker:
     async def fetch_body(self, folder: str, remote_id: str) -> bytes:
         """Download one full message (used by the reader to fill the body cache)."""
         return await self._provider().fetch_body(folder, remote_id)
+
+    async def server_search(
+        self, query: ServerQuery, folder_ids: frozenset[int] | None = None
+    ) -> list[int]:
+        """Search on the server (SRCH-3) and return the local message ids of the hits.
+
+        Hits not stored locally yet (e.g. older than the sync window) are fetched (headers
+        only) and inserted through the normal apply path, so they get ids, are indexed and can
+        be opened. A known remote id maps to its existing row, so nothing is duplicated. Rows
+        inserted here lie below the folder's sync range: later passes neither delete them nor
+        move the folder cursor (the cursor is written back unchanged).
+        """
+        provider = self._provider()
+        with self._sessions() as s:
+            q = select(Folder.id, Folder.remote_id).where(
+                Folder.account_id == self.account_id, Folder.gone.is_(False)
+            )
+            if folder_ids is not None:
+                q = q.where(Folder.id.in_(sorted(folder_ids)))
+            folders = list(s.execute(q.order_by(Folder.id)).all())
+        found: list[int] = []
+        inserted = False
+        for folder_id, remote_folder in folders:
+            try:
+                remote_ids = await provider.search(remote_folder, query)
+            except NotFound:  # folder deleted on the server meanwhile
+                continue
+            if not remote_ids:
+                continue
+            with self._sessions() as s:
+                known = set(
+                    s.scalars(
+                        select(Message.remote_id).where(
+                            Message.folder_id == folder_id, Message.remote_id.in_(remote_ids)
+                        )
+                    ).all()
+                )
+            missing = [r for r in remote_ids if r not in known]
+            if missing:
+                headers = await provider.fetch_headers(remote_folder, missing)
+                with self._sessions() as s, s.begin():
+                    f = s.get(Folder, folder_id)
+                    if f is None or f.gone:
+                        continue
+                    cursor = f.cursor
+                    stats = apply_changeset(
+                        s, f, ChangeSet(cursor=cursor or {}, new=headers), self._clock.now()
+                    )
+                    f.cursor = cursor  # a search never moves the sync position
+                    inserted |= stats.inserted > 0
+            with self._sessions() as s:
+                found.extend(
+                    s.scalars(
+                        select(Message.id).where(
+                            Message.folder_id == folder_id, Message.remote_id.in_(remote_ids)
+                        )
+                    ).all()
+                )
+        if inserted:
+            self._bus.publish("mail.changed", account_id=self.account_id)
+        return found
 
     async def close(self) -> None:
         if self.provider is not None:

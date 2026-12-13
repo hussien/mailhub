@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
 
+from mailhub.domain.search_query import ServerQuery
+
 
 @dataclass(frozen=True)
 class RemoteFolder:
@@ -88,3 +90,12 @@ class MailProvider(Protocol):
     async def sent_contains(self, message_id: str) -> bool: ...
 
     def watch(self, folder: RemoteFolder) -> AsyncIterator[ChangeHint]: ...
+
+    async def search(self, folder: str, query: ServerQuery) -> list[str]:
+        """Server-side search in one folder (SRCH-3): remote ids of the newest
+        ``query.limit`` matches, oldest first."""
+        ...
+
+    async def fetch_headers(self, folder: str, remote_ids: list[str]) -> list[RemoteMessage]:
+        """Headers and flags of the given messages (ids of an older generation are skipped)."""
+        ...

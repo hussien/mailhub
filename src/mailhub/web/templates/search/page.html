@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{% if state.q %}{{ state.q }} · {% endif %}Search · mailhub{% endblock %}
+{% block sidebar %}
+<div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>
+{# Filters (SRCH-2). Changing any field reloads #search-results; the URL follows. #}
+<form id="search-filters" class="search-filters" action="/ui/search" method="get"
+      aria-label="Search filters" hx-get="/ui/search/results" hx-target="#search-results"
+      hx-swap="outerHTML" hx-trigger="submit, change" hx-disinherit="*">
+  <h2 class="filters-title">Search</h2>
+  <label class="field">Words
+    <input type="search" name="q" value="{{ state.q }}" dir="auto" autocomplete="off"></label>
+  <label class="field">From
+    <input type="text" name="from" value="{{ state.get('from') }}" dir="auto" autocomplete="off"></label>
+  <label class="field">To
+    <input type="text" name="to" value="{{ state.get('to') }}" dir="auto" autocomplete="off"></label>
+  <div class="field-row">
+    <label class="field">After
+      <input type="date" name="after" value="{{ state.get('after') }}"></label>
+    <label class="field">Before
+      <input type="date" name="before" value="{{ state.get('before') }}"></label>
+  </div>
+  <label class="field">Folder
+    <select name="folder">
+      <option value="">All folders</option>
+      {% for role, label in roles %}<option value="{{ role }}"{% if state.get('folder') == role %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></label>
+  <fieldset class="field flags">
+    <legend>Only</legend>
+    {% for key, label in flag_fields %}
+    <label class="check"><input type="checkbox" name="{{ key }}" value="1"{% if state.get(key) %} checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+  </fieldset>
+  <label class="field">Attachment type
+    <select name="attachment_type">
+      <option value="">Any</option>
+      {% for key, label in attachment_types %}<option value="{{ key }}"{% if state.get('attachment_type') == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></label>
+  {% if tag_options %}
+  <fieldset class="field tags">
+    <legend>Tags (all of)</legend>
+    {% for id, name, color in tag_options %}
+    <label class="check"><input type="checkbox" name="tags" value="{{ id }}"{% if id|string in state.tags %} checked{% endif %}>
+      <span class="account-dot" style="background-color: {{ color }}"></span> {{ name }}</label>
+    {% endfor %}
+  </fieldset>
+  {% endif %}
+  <div class="filter-actions">
+    <button type="submit" class="primary">Search</button>
+    <a class="button" href="/ui/search{% if state.q %}?q={{ state.q | urlencode }}{% endif %}">Clear filters</a>
+  </div>
+</form>
+{% endblock %}
+{% block main %}
+{% include "search/_results.html" %}
+<section id="reader" aria-label="Reading pane"></section>
+{% endblock %}

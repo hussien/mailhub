@@ -1,0 +1,14 @@
+{# Server search results (SRCH-3): hits not among the local results, and per-account banners. #}
+<div id="server-results" class="server-results" aria-live="polite">
+  {% for u in unavailable %}
+  <div class="banner warn" role="status" data-server-unavailable="{{ u.account_id }}">
+    Server search unavailable for {{ u.email }} <span class="reason">({{ u.reason }})</span>
+  </div>
+  {% endfor %}
+  {% if hits %}
+  <h3 class="server-title">More results from the server</h3>
+  <div class="rows" role="list" aria-label="Results from the server">
+    {% include "search/_rows.html" %}
+  </div>
+  {% endif %}
+</div>

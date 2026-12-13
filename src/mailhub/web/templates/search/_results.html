@@ -1,0 +1,21 @@
+{# Local results (rendered at once) and the server-results placeholder (loaded after). #}
+<section id="search-results" aria-label="Search results" data-query="{{ state.q }}"
+         hx-get="{{ self_url }}" hx-trigger="scope-changed from:body" hx-swap="outerHTML"
+         hx-disinherit="*">
+  <header class="list-header">
+    <h2>{% if state.q %}Results for <q dir="auto">{{ state.q }}</q>{% else %}Search{% endif %}</h2>
+    {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+  </header>
+  <div class="rows" role="list" aria-label="Search results">
+    {% include "search/_rows.html" %}
+    {% if not error and not hits %}
+    <p class="empty" role="status">{% if asked %}No messages match on this computer.{% else %}Type words to search, or pick a filter.{% endif %}</p>
+    {% endif %}
+  </div>
+  {% if server_url %}
+  <div id="server-results" class="server-results" aria-busy="true"
+       hx-get="{{ server_url }}" hx-trigger="load" hx-swap="outerHTML">
+    <p class="searching" role="status">Searching mail servers…</p>
+  </div>
+  {% endif %}
+</section>

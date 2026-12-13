@@ -29,6 +29,7 @@ from mailhub.domain.errors import (
     Rejected,
     ValidationError,
 )
+from mailhub.domain.search_query import ServerQuery
 from mailhub.providers.base import (
     ChangeHint,
     ChangeSet,
@@ -484,6 +485,76 @@ class ImapSmtpProvider:
                 if typ == "OK" and isinstance(item, tuple):
                     return bytes(item[1])
             raise NotFound(f"message {remote_id} not found")
+
+        return await self._run(run)
+
+    # -- server search (SRCH-3) --------------------------------------------------------------
+
+    def _search_criteria(self, query: ServerQuery) -> tuple[list[str], list[tuple[str, bytes]]]:
+        """ASCII criteria as quoted strings, plus (key, UTF-8 value) pairs that need literals."""
+        ascii_part: list[str] = []
+        literals: list[tuple[str, bytes]] = []
+        keyed = (
+            [("TEXT", v) for v in query.text]
+            + [("SUBJECT", v) for v in query.subject]
+            + [("FROM", v) for v in query.from_]
+            + [("TO", v) for v in query.to]
+        )
+        for key, value in keyed:
+            value = " ".join(value.split())  # no CR/LF inside a string
+            if not value:
+                continue
+            if value.isascii():
+                ascii_part += [key, _quote(value)]
+            else:
+                literals.append((key, value.encode("utf-8")))
+        if query.since is not None:
+            ascii_part += ["SINCE", imap_date(datetime(*query.since.timetuple()[:3]))]
+        if query.before is not None:
+            ascii_part += ["BEFORE", imap_date(datetime(*query.before.timetuple()[:3]))]
+        if query.unread:
+            ascii_part.append("UNSEEN")
+        if query.flagged:
+            ascii_part.append("FLAGGED")
+        return ascii_part, literals
+
+    async def search(self, folder: str, query: ServerQuery) -> list[str]:
+        """``UID SEARCH``. imaplib sends at most one literal per command, so each non-ASCII
+        value after the first runs as its own SEARCH and the UID sets are intersected."""
+        ascii_part, literals = self._search_criteria(query)
+        if not ascii_part and not literals:
+            return []
+
+        def one(
+            conn: imaplib.IMAP4, criteria: list[str], lit: tuple[str, bytes] | None
+        ) -> set[int]:
+            if lit is None:
+                return set(self._search(conn, *criteria))
+            conn.literal = lit[1]  # type: ignore[assignment]  # imaplib sends bytes literals
+            return set(self._search(conn, "CHARSET", "UTF-8", *criteria, lit[0]))
+
+        def run(conn: imaplib.IMAP4) -> list[str]:
+            validity = self._select(conn, folder, readonly=True)
+            uids = one(conn, ascii_part or ["ALL"], literals[0] if literals else None)
+            for lit in literals[1:]:
+                if not uids:
+                    break
+                uids &= one(conn, [], lit)
+            newest = sorted(uids)[-query.limit :] if query.limit > 0 else []
+            return [f"{validity}:{u}" for u in newest]
+
+        return await self._run(run)
+
+    async def fetch_headers(self, folder: str, remote_ids: list[str]) -> list[RemoteMessage]:
+        def run(conn: imaplib.IMAP4) -> list[RemoteMessage]:
+            validity = self._select(conn, folder, readonly=True)
+            uids = []
+            for rid in remote_ids:
+                with contextlib.suppress(ValueError):
+                    v, uid = split_remote_id(rid)
+                    if v == validity:
+                        uids.append(uid)
+            return self._fetch_headers(conn, validity, sorted(set(uids)))
 
         return await self._run(run)
 
