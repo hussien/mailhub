@@ -47,7 +47,10 @@ Works on Linux, macOS and Windows.
      (usually IMAP 993 and SMTP 465 or 587 with SSL/STARTTLS).
 
 Options: `uv run mailhub --port 9000` uses another port; `--no-browser` only prints the link;
-`--window` opens mailhub's own desktop window instead of your browser (see below).
+`--window` opens mailhub's own desktop window instead of your browser (see below); it starts
+with the MailHub logo for a few seconds (`--no-splash` skips it). On Linux,
+`uv run mailhub --install-launcher` adds MailHub to your app menu with its icon (it opens the
+desktop window; pin it to your dock or desktop from there).
 Data lives in your user data folder (override with `MAILHUB_DATA_DIR`). Passwords and tokens
 go to the system keychain; without one they go to an encrypted file and the app shows a notice.
 

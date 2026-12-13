@@ -8,7 +8,7 @@ pytestmark = pytest.mark.e2e
 
 
 def test_shell_loads(page, live_app) -> None:  # type: ignore[no-untyped-def]
-    assert page.title() == "mailhub"
+    assert page.title() == "MailHub"
     page.wait_for_function("() => window.htmx !== undefined && window.Alpine !== undefined")
     hx = page.get_attribute("body", "hx-headers") or ""
     csrf = next(c["value"] for c in page.context.cookies() if c["name"] == "mh_csrf")

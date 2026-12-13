@@ -36,9 +36,10 @@ def app_icon() -> QIcon:
     return icon
 
 
-def run_window(settings: Settings, *, open_path: str = "/") -> int:
+def run_window(settings: Settings, *, open_path: str = "/", show_splash: bool = True) -> int:
     reexec_without_foreign_libs()  # conda/snap libraries on LD_LIBRARY_PATH break Qt WebEngine
     try:
+        from PySide6.QtCore import QTimer
         from PySide6.QtWidgets import QApplication
 
         from mailhub.desktop.shell import DesktopShell
@@ -54,13 +55,22 @@ def run_window(settings: Settings, *, open_path: str = "/") -> int:
     from mailhub.desktop.server import ServerThread
     from mailhub.web.app import create_app
 
+    qapp = QApplication.instance() or QApplication(sys.argv[:1])
+    qapp.setApplicationName("mailhub")
+    QApplication.setDesktopFileName("mailhub")  # matches the app menu entry's icon
+    QApplication.setWindowIcon(app_icon())
+    splash = None
+    if show_splash:
+        from mailhub.desktop.splash import SECONDS, Splash
+
+        splash = Splash()
+        splash.start()
+        qapp.processEvents()
+
     app = create_app(settings)
     state = app.state.mh
     server = ServerThread(app, settings.host, settings.port)
     server.start()
-    qapp = QApplication.instance() or QApplication(sys.argv[:1])
-    qapp.setApplicationName("mailhub")
-    QApplication.setWindowIcon(app_icon())
     shell = DesktopShell(
         base_url=f"http://{settings.host}:{settings.port}",
         session_token=state.session_token,
@@ -70,8 +80,18 @@ def run_window(settings: Settings, *, open_path: str = "/") -> int:
         data_dir=settings.data_dir,
         profiles_root=settings.web_profiles_dir,
     )
-    shell.show()
     shell.open_launch(open_path)
+    if splash is None:
+        shell.show()
+    else:
+        # Once per launch: the logo spins while the window loads behind it, then the window.
+        def reveal() -> None:
+            splash.finish()
+            shell.show()
+            shell.raise_()
+            shell.activateWindow()
+
+        QTimer.singleShot(int(SECONDS * 1000), reveal)
     print(f"mailhub window open (server on http://{settings.host}:{settings.port}).")
     try:
         code = qapp.exec()

@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}mailhub{% endblock %}</title>
+  <title>{% block title %}MailHub{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/static/img/icon.svg">
   <link rel="stylesheet" href="/ui/theme.css">
   <link rel="stylesheet" href="/static/css/app.css">
@@ -38,7 +38,7 @@
   {% if secret_warning %}<div class="banner warn" role="status">{{ secret_warning }}</div>{% endif %}
   <div id="notices" aria-live="polite"></div>
   <header class="topbar">
-    <a class="brand" href="/">mailhub</a>
+    <a class="brand" href="/" title="MailHub: inbox"><img src="/static/img/icon.svg" alt="MailHub" width="28" height="28"></a>
     {# Search box (Sprint 3, search group): results replace the main area. #}
     <form class="topbar-search" role="search" action="/ui/search" method="get">
       <input type="search" name="q" value="{{ search_q | default('') }}" placeholder="Search mail"

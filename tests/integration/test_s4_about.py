@@ -16,6 +16,12 @@ def test_t_ui_30_about_page_shows_version_and_contact(app: Any, browser: TestCli
     home = browser.get("/").text
     assert 'href="/ui/about"' in home
     assert '<link rel="icon" type="image/svg+xml" href="/static/img/icon.svg">' in home
+    # The top-left brand is the icon, and pages are titled MailHub.
+    assert (
+        '<a class="brand" href="/" title="MailHub: inbox"><img src="/static/img/icon.svg"' in home
+    )
+    assert "<title>MailHub</title>" in home
+    assert "<title>About · MailHub</title>" in browser.get("/ui/about").text
     html = browser.get("/ui/about").text
     assert f"Version {__version__}" in html
     assert 'href="mailto:hussein.abdallah@mcgill.ca"' in html

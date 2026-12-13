@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set site = "Outlook on the web" if w.is_outlook else "This web account" %}
-{% block title %}{{ w.name }} · mailhub{% endblock %}
+{% block title %}{{ w.name }} · MailHub{% endblock %}
 {% block sidebar %}
 <div id="account-picker" hx-get="/ui/accounts/picker?web_open={{ w.id }}" hx-trigger="load"></div>
 <div id="folders" hx-get="/ui/inbox/folders"

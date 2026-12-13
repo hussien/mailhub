@@ -27,7 +27,8 @@ button.primary, .button.primary { background: var(--accent); border-color: var(-
 /* Top bar (Sprint 3): brand, search, links. */
 .topbar { display: flex; align-items: center; gap: 1rem; padding: .4rem 1rem;
   background: var(--topbar-bg); color: var(--topbar-fg); border-bottom: 1px solid var(--line); }
-.topbar .brand { font-weight: 600; text-decoration: none; color: inherit; }
+.topbar .brand { font-weight: 600; text-decoration: none; color: inherit; display: inline-flex; align-items: center; }
+.topbar .brand img { display: block; width: 28px; height: 28px; border-radius: 6px; }
 .topbar-search { flex: 1; max-width: 36rem; }
 .topbar-search input { width: 100%; padding: .35rem .6rem; border-color: transparent; border-radius: 4px; }
 .topbar a.topbar-link { color: inherit; }

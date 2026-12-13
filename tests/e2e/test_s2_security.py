@@ -156,13 +156,13 @@ def test_t_sec_04_hostile_mail_inert_sandboxed_remote_blocked(
         " document.body.appendChild(s); return window.__ran === 1 }"
     )
     assert ran is False
-    assert page.title() == "mailhub"
+    assert page.title() == "MailHub"
     frame_csp = frame.evaluate("() => document.querySelectorAll('meta').length")
     assert frame_csp == 2  # charset + referrer: none of the mail's own <meta> tags
     page.wait_for_timeout(800)  # give any stray load a chance to happen
     assert remote_requests == []
     assert dialogs == []
-    assert page.title() == "mailhub"
+    assert page.title() == "MailHub"
     with sessions() as s:  # body fetched, message marked read
         assert s.get(MessageBody, message_id) is not None
         m = s.get(Message, message_id)

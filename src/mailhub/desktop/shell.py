@@ -64,7 +64,14 @@ from PySide6.QtWebEngineCore import (
     QWebEngineSettings,
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QFileDialog, QMainWindow, QSystemTrayIcon, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QMainWindow,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+)
 
 from mailhub.domain.web_accounts import (
     belongs_to_site,
@@ -466,7 +473,7 @@ class DesktopShell(QMainWindow):
         collector_timings: CollectorTimings | None = None,
     ) -> None:
         super().__init__()
-        self.setWindowTitle("mailhub")
+        self.setWindowTitle("MailHub")
         self.resize(1280, 820)
         self.base_url = base_url.rstrip("/")
         self.origin = _origin(self.base_url)
@@ -513,12 +520,15 @@ class DesktopShell(QMainWindow):
         self.page.setWebChannel(self.channel, QWebEngineScript.ScriptWorldId.ApplicationWorld)
         self.page.scripts().insert(self._bridge_script())
         self.page.loadStarted.connect(self._hide_all)
-        self.page.titleChanged.connect(lambda t: self.setWindowTitle(t or "mailhub"))
+        self.page.titleChanged.connect(lambda t: self.setWindowTitle(t or "MailHub"))
 
         self.tray: QSystemTrayIcon | None = None
         if QSystemTrayIcon.isSystemTrayAvailable():
-            self.tray = QSystemTrayIcon(QIcon.fromTheme("mail-unread"), self)
-            self.tray.setToolTip("mailhub")
+            icon = QApplication.windowIcon()
+            if icon.isNull():
+                icon = QIcon.fromTheme("mail-unread")
+            self.tray = QSystemTrayIcon(icon, self)
+            self.tray.setToolTip("MailHub")
             self.tray.messageClicked.connect(self._tray_clicked)
             self.tray.show()
         self._last_notification: QWebEngineNotification | None = None

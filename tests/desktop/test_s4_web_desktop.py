@@ -294,3 +294,26 @@ def test_t_ui_31_window_icon_loads(qapp: Any) -> None:
     assert not icon.isNull()
     for size in (16, 32, 256):
         assert not icon.pixmap(size, size).isNull()
+
+
+def test_t_ui_33_splash_shows_logo_and_spins(qapp: Any) -> None:
+    from PySide6.QtGui import QColor
+
+    from mailhub.desktop.splash import SIZE, Splash
+
+    splash = Splash()
+    try:
+        splash.start()
+        assert splash.isVisible() and splash.timer.isActive()
+        before = splash.angle
+        wait_until(lambda: splash.angle != before, 5, "the circle turning")
+        img = splash.grab().toImage()
+        assert img.width() >= SIZE
+        pixels = [QColor(img.pixel(x, y)) for x in range(0, SIZE, 2) for y in range(0, SIZE, 2)]
+        assert any(c.name() == "#14325c" for c in pixels)  # the logo's navy box
+        orange = [c for c in pixels if c.red() > 230 and 140 < c.green() < 175 and c.blue() < 40]
+        assert orange  # the spinning circle
+        splash.finish()
+        assert not splash.isVisible() and not splash.timer.isActive()
+    finally:
+        splash.deleteLater()
