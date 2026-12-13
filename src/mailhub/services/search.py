@@ -315,6 +315,8 @@ class SearchService:
         rows: list[tuple[MessageRow, float | None]],
         source: str,
     ) -> list[SearchHit]:
+        tagged = MailService(s)._with_tags([r for r, _ in rows])
+        rows = [(t, rank) for t, (_, rank) in zip(tagged, rows, strict=True)]
         bodies: dict[int, tuple[str, str, list[Any]]] = {}
         if rows and not parsed.is_empty:
             for mid, txt, html, atts in s.execute(

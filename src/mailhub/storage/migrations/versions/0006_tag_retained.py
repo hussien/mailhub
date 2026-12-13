@@ -1,7 +1,7 @@
 """tags kept by Message-ID while their message row is gone (TAG-4)
 
 Revision ID: 0006
-Revises: 0004
+Revises: 0005
 
 Numbered 0006 because Sprint 3 search may add 0005 in parallel. When both are merged, set
 ``down_revision`` here to "0005" so the history stays one line.
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0006"
-down_revision = "0004"
+down_revision = "0005"
 branch_labels = None
 depends_on = None
 

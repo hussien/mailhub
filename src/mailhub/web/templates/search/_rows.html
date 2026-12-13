@@ -1,3 +1,4 @@
+{% from "tags/_chips.html" import chips %}
 {# Result rows. Highlights come as (text, is_match) segments: autoescaped, never |safe. #}
 {% for h in hits %}{% set m = h.row %}
 <div role="listitem" class="msg-row search-hit{% if not m.is_read %} unread{% endif %}{% if m.is_flagged %} flagged{% endif %}"
@@ -14,6 +15,7 @@
         {% if m.has_attachments %}<span class="icon attachment" role="img" aria-label="Has attachment" title="Has attachment"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10.5 4.5v6a2.5 2.5 0 0 1-5 0v-7a1.5 1.5 0 0 1 3 0v6.5a.5.5 0 0 1-1 0V4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span>{% endif %}
         {% if m.is_flagged %}<span class="icon flag" role="img" aria-label="Flagged" title="Flagged"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 14V2.5h8l-1.5 3 1.5 3h-8" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/></svg></span>{% endif %}
       </span>
+      <span class="tags">{{ chips(m.tags) }}</span>
       <span class="folder-name">{{ m.folder_name }}</span>
     </button>
   </div>
