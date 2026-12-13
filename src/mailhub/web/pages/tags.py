@@ -1,0 +1,7 @@
+"""Tags pages (Sprint 3). Owned by the tags feature group."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter
+
+router = APIRouter()

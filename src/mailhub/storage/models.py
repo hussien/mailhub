@@ -223,3 +223,29 @@ class Draft(Base):
     sent_message_id: Mapped[str | None] = mapped_column(String(998), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class Tag(Base):
+    """A user tag with a colour (TAG-1). Tags are global, not per account."""
+
+    __tablename__ = "tag"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    name_key: Mapped[str] = mapped_column(String(100), unique=True)
+    color: Mapped[str] = mapped_column(String(7))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class MessageTag(Base):
+    """A tag on one message row (one reply, never a whole thread: TAG-2)."""
+
+    __tablename__ = "message_tag"
+
+    message_id: Mapped[int] = mapped_column(
+        ForeignKey("message.id", ondelete="CASCADE"), primary_key=True
+    )
+    tag_id: Mapped[int] = mapped_column(ForeignKey("tag.id", ondelete="CASCADE"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+    __table_args__ = (Index("ix_message_tag_tag", "tag_id", "message_id"),)

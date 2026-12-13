@@ -22,3 +22,11 @@ button, .btn { font: inherit; padding: 4px 10px; border: 1px solid var(--line); 
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .account-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
+
+/* Top bar (Sprint 3): brand, search, links. */
+.topbar { display: flex; align-items: center; gap: 1rem; padding: .4rem 1rem;
+  border-bottom: 1px solid var(--border, #ddd); }
+.topbar .brand { font-weight: 600; text-decoration: none; color: inherit; }
+.topbar-search { flex: 1; max-width: 36rem; }
+.topbar-search input { width: 100%; padding: .35rem .6rem; }
+.topbar-link { color: inherit; }
