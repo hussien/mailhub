@@ -58,6 +58,7 @@ from mailhub.services.mail import ROLES, MailService, MessageRow, safe_color
 from mailhub.storage.models import (
     Account,
     AccountState,
+    Attachment,
     Folder,
     Message,
     MessageBody,
@@ -272,9 +273,21 @@ class SearchService:
                 or_(*conds),
             )
         )
+        # The attachment table (Sprint 4) also lists Outlook-web copies with no cached body.
+        a_type = func.lower(Attachment.content_type)
+        a_name = func.lower(Attachment.filename)
+        tconds = [a_type.like(p.replace("%", "") + "%") for p in prefixes]
+        tconds += [a_name.like(f"%.{e}") for e in exts]
+        in_table = exists(
+            select(literal(1)).where(
+                Attachment.message_id == Message.id, Attachment.inline.is_(False), or_(*tconds)
+            )
+        )
         uncached = aliased(MessageBody)
         not_cached = ~exists(select(literal(1)).where(uncached.message_id == Message.id))
-        return or_(listed, and_(not_cached, Message.has_attachments.is_(True)))
+        no_rows = ~exists(select(literal(1)).where(Attachment.message_id == Message.id))
+        guess = and_(not_cached, no_rows, Message.has_attachments.is_(True))
+        return or_(listed, in_table, guess)
 
     @staticmethod
     def _tags_clause(tag_ids: tuple[int, ...]) -> Any:

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Attachments · MailHub{% endblock %}
+{% block sidebar %}<div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>{% endblock %}
+{% block main %}
+<section class="att-page" aria-labelledby="att-title" hx-disinherit="*">
+  <header class="att-page-head">
+    <h2 id="att-title">Attachments</h2>
+    {# Filters: each change reloads #att-list only, so the search boxes keep their focus. #}
+    <form id="att-filters" class="att-filters" action="/ui/attachments" method="get" role="search"
+          aria-label="Filter attachments" hx-get="/ui/attachments/list" hx-target="#att-list"
+          hx-swap="outerHTML" hx-trigger="change, input changed delay:300ms from:find input[type=search], submit"
+          data-att-filters>
+      <div class="att-chips" role="radiogroup" aria-label="Type">
+        {% for key, label in chips %}
+        <label class="chip"><input type="radio" name="type" value="{{ key }}"{% if state.type == key %} checked{% endif %}> {{ label }}</label>
+        {% endfor %}
+      </div>
+      <div class="att-search">
+        <input type="search" name="sender" value="{{ state.sender }}" placeholder="Sender" aria-label="Sender" autocomplete="off" dir="auto">
+        <input type="search" name="name" value="{{ state.name }}" placeholder="File name" aria-label="File name" autocomplete="off" dir="auto">
+        <button type="submit" class="visually-hidden">Filter</button>
+      </div>
+    </form>
+  </header>
+  {% include "attachments/_list.html" %}
+</section>
+{% endblock %}

@@ -49,6 +49,7 @@ MESSAGE_FIELDS = (
     "is_flagged",
     "has_attachments",
     "body",
+    "attachments",
 )
 
 
@@ -109,6 +110,20 @@ def clean_record(raw: Any) -> Record | None:
         parsed = parse_message(message)
     except ValidationError:
         return None
+    if parsed.attachments is None:
+        message.pop("attachments", None)
+    else:  # only the well-formed entries are posted
+        message["attachments"] = [
+            {
+                "name": a.name,
+                "size": a.size,
+                "content_type": a.content_type,
+                "inline": a.inline,
+                "content_id": a.content_id,
+                "ref": a.ref,
+            }
+            for a in parsed.attachments
+        ]
     folder_ids = raw.get("folder_item_ids")
     ids: tuple[str, ...] = ()
     if isinstance(folder_ids, list):

@@ -1,0 +1,115 @@
+/* Attachments (Sprint 4): the list page, the viewer (full page and overlay dialog), reader links. */
+.att-page, .att-standalone { grid-column: 1 / -1; display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.att-page-head { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line);
+  padding: 10px 16px; display: flex; flex-direction: column; gap: 8px; }
+.att-page-head h2 { margin: 0; font-size: 18px; }
+.att-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+.att-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.att-chips .chip { position: relative; font-size: 12px; padding: 3px 10px; border: 1px solid var(--line);
+  border-radius: 999px; cursor: pointer; user-select: none; }
+.att-chips .chip input { position: absolute; opacity: 0; pointer-events: none; }
+.att-chips .chip:has(input:checked) { background: var(--sel); border-color: var(--accent); color: var(--fg); font-weight: 600; }
+.att-chips .chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.att-search { display: flex; gap: 6px; }
+.att-search input { padding: 4px 8px; width: 14rem; max-width: 40vw; border-radius: var(--radius); }
+
+.att-list .banner { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.att-list .empty { color: var(--muted); padding: 24px 16px; margin: 0; }
+.att-rows { list-style: none; margin: 0; padding: 0; }
+.att-row { display: flex; align-items: center; border-bottom: 1px solid var(--line);
+  border-left: 3px solid var(--acct, var(--accent)); }
+.att-row:hover { background: var(--hover); }
+.att-row .att-open { flex: 1; min-width: 0; display: grid; align-items: center; gap: 2px 10px; padding: 8px 12px;
+  grid-template-columns: 40px minmax(0, 2fr) minmax(0, 1.2fr) auto auto;
+  grid-template-areas: "type name from size date" "type subject acct size date";
+  color: inherit; text-decoration: none; }
+.att-row .att-type { grid-area: type; }
+.att-row .att-name { grid-area: name; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-row .att-subject { grid-area: subject; color: var(--muted); font-size: 12px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.att-row .att-from { grid-area: from; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-row .acct-chip { grid-area: acct; justify-self: start; max-width: 100%; font-size: 11px; padding: 1px 8px;
+  border-radius: 999px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: color-mix(in srgb, var(--acct, var(--accent)) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--acct, var(--accent)) 55%, transparent); }
+.att-row .att-size { grid-area: size; color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; }
+.att-row .att-date { grid-area: date; color: var(--muted); font-size: 12px; white-space: nowrap; min-width: 4.5rem; text-align: right; }
+.att-row.read-only .att-name::after { content: " · Outlook"; color: var(--muted); font-weight: normal; font-size: 12px; }
+.att-download { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
+  margin-right: 8px; border-radius: var(--radius); color: var(--muted); }
+.att-download:hover { background: var(--sel); color: var(--fg); }
+.load-more-row { list-style: none; padding: 10px; text-align: center; }
+
+/* File-type badge: a coloured extension label. */
+.att-type { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 32px;
+  border-radius: 4px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em;
+  color: #fff; background: #64748b; }
+.att-type-pdf { background: #dc2626; }
+.att-type-image { background: #7c3aed; }
+.att-type-text { background: #0d9488; }
+
+/* Reader pane: each attachment opens the viewer; the download link sits beside it. */
+.reader-attachments li { display: inline-flex; align-items: center; gap: 6px; }
+.reader-attachments .att-name { color: var(--accent); text-decoration: none; }
+.reader-attachments a.att-name:hover { text-decoration: underline; }
+.reader-attachments .att-download { width: auto; height: auto; margin: 0; font-size: 11px; padding: 0 2px; color: var(--muted); }
+
+/* The viewer. */
+.att-viewer { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.att-viewer-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.att-viewer-title { flex: 1; min-width: 0; }
+.att-viewer-title h2 { margin: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-meta { margin: 2px 0 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-meta a { color: inherit; }
+.att-viewer-actions { display: flex; gap: 8px; align-items: center; flex: none; }
+.att-viewer-body { flex: 1; min-height: 0; overflow: auto; background: var(--surface); }
+.att-fallback { max-width: 34rem; margin: 48px auto; padding: 20px 24px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--bg); }
+.att-fallback p { margin: 0 0 12px; line-height: 1.5; }
+.att-fallback .muted { color: var(--muted); }
+.att-info dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 16px; font-size: 13px; }
+.att-info dt { color: var(--muted); }
+.att-info dd { margin: 0; overflow-wrap: anywhere; }
+.att-back { padding: 8px; margin: 0; }
+
+.att-pdf { display: flex; flex-direction: column; min-height: 100%; }
+.att-pdf-toolbar { position: sticky; top: 0; z-index: 1; display: flex; gap: 6px; align-items: center; justify-content: center;
+  padding: 6px; background: var(--bg); border-bottom: 1px solid var(--line); font-size: 12px; }
+.att-pdf-toolbar[hidden] { display: none; }
+.att-pdf-count { margin-right: auto; color: var(--muted); padding-left: 6px; }
+.att-pdf-scale { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; }
+.att-pdf-toolbar button { padding: 2px 10px; }
+.att-pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px; }
+.att-pdf-page { background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / .25); max-width: none; }
+.att-pdf-more { color: var(--muted); }
+
+.att-image { margin: 0; padding: 16px; display: flex; justify-content: center; align-items: flex-start; }
+.att-image[hidden] { display: none; }
+.att-image img { max-width: 100%; height: auto; background:
+  repeating-conic-gradient(rgb(128 128 128 / .15) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+
+.att-truncated { margin: 0; }
+.att-code { margin: 0; padding: 12px 16px; font: 12.5px/1.5 ui-monospace, "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace;
+  white-space: pre; tab-size: 4; color: var(--fg); background: var(--bg); min-height: 100%; }
+
+/* Pygments tokens (HtmlFormatter short class names), readable in light and dark themes. */
+.hl { --c-kw: #7c3aed; --c-str: #047857; --c-com: #6b7280; --c-num: #b45309; --c-fn: #1d4ed8; --c-tag: #be123c; --c-attr: #0e7490; }
+html[style*="color-scheme: dark"] .hl { --c-kw: #c4b5fd; --c-str: #6ee7b7; --c-com: #9ca3af; --c-num: #fcd34d; --c-fn: #93c5fd; --c-tag: #fda4af; --c-attr: #67e8f9; }
+.hl .k, .hl .kc, .hl .kd, .hl .kn, .hl .kp, .hl .kr, .hl .kt, .hl .ow { color: var(--c-kw); font-weight: 600; }
+.hl .s, .hl .s1, .hl .s2, .hl .sa, .hl .sb, .hl .sc, .hl .sd, .hl .se, .hl .sh, .hl .si, .hl .sr, .hl .ss, .hl .sx, .hl .dl { color: var(--c-str); }
+.hl .c, .hl .c1, .hl .cm, .hl .cp, .hl .cs, .hl .ch, .hl .cpf { color: var(--c-com); font-style: italic; }
+.hl .m, .hl .mi, .hl .mf, .hl .mh, .hl .mo, .hl .mb, .hl .il { color: var(--c-num); }
+.hl .nf, .hl .fm, .hl .nc, .hl .nn, .hl .nd, .hl .bp, .hl .nb { color: var(--c-fn); }
+.hl .nt { color: var(--c-tag); }
+.hl .na, .hl .nv, .hl .vi { color: var(--c-attr); }
+.hl .err { color: var(--danger); }
+.hl .gd { color: var(--danger); }
+.hl .gi { color: var(--ok, #047857); }
+
+/* Overlay dialog (opened from the reader and the list). */
+.att-dialog { padding: 0; border: 0; border-radius: 12px; width: min(1100px, 94vw); height: min(92vh, 1200px);
+  background: var(--bg); color: var(--fg); box-shadow: 0 20px 60px rgb(0 0 0 / .35); overflow: hidden; }
+.att-dialog[open] { display: flex; flex-direction: column; }
+.att-dialog::backdrop { background: rgb(0 0 0 / .45); }
+.att-dialog > .att-viewer { flex: 1; }
+.att-loading { padding: 24px; color: var(--muted); }

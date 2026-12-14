@@ -1,0 +1,83 @@
+{# Attachment viewer: the full page body, or the overlay dialog's content (HTMX). Nothing of the
+   file is rendered as HTML here: PDFs are drawn by PDF.js on canvases, images come from the
+   content route as <img>, and text is Pygments' escaped, highlighted source. #}
+<article class="att-viewer att-mode-{{ p.mode }}" data-att-viewer data-attachment-id="{{ a.id }}" aria-labelledby="att-viewer-title">
+  <header class="att-viewer-head">
+    <span class="att-type att-type-{{ a.kind.value }}" aria-hidden="true">{{ (a.extension or "file")[:4] }}</span>
+    <div class="att-viewer-title">
+      <h2 id="att-viewer-title" dir="auto">{{ a.filename }}</h2>
+      <p class="att-meta">
+        <span class="account-dot" style="background: {{ color }}" aria-hidden="true"></span>
+        <span class="att-meta-account">{{ a.account_name }}</span> ·
+        <span dir="auto" title="{{ a.from_addr }}">{{ sender }}</span> ·
+        <a href="/ui/reader/{{ a.message_id }}" dir="auto">{{ a.subject or "(no subject)" }}</a> ·
+        <time datetime="{{ a.date.isoformat() }}">{{ when }}</time> · {{ size }}
+      </p>
+    </div>
+    <div class="att-viewer-actions">
+      {% if p.mode == "outlook" %}
+      {% if p.open_url %}<a class="button primary" href="{{ p.open_url }}" target="_blank" rel="noopener noreferrer" data-att-outlook>Open in Outlook</a>{% endif %}
+      {% else %}
+      <a class="button primary" href="{{ download_url }}" download data-att-download>Download</a>
+      {% endif %}
+      {% if is_htmx %}<button type="button" class="att-close" data-att-close aria-label="Close viewer">Close</button>{% endif %}
+    </div>
+  </header>
+
+  <div class="att-viewer-body">
+  {% if p.mode == "pdf" %}
+    <div class="att-pdf" data-pdf-viewer data-pdf-url="{{ inline_url }}">
+      <div class="att-pdf-toolbar" role="toolbar" aria-label="PDF view">
+        <span class="att-pdf-count" data-pdf-count role="status">Loading PDF…</span>
+        <button type="button" data-pdf-zoom="out" aria-label="Zoom out" title="Zoom out">−</button>
+        <span class="att-pdf-scale" data-pdf-scale>100%</span>
+        <button type="button" data-pdf-zoom="in" aria-label="Zoom in" title="Zoom in">+</button>
+        <button type="button" data-pdf-zoom="fit">Fit width</button>
+      </div>
+      <div class="att-pdf-pages" data-pdf-pages></div>
+      <div class="att-fallback" data-pdf-error role="alert" hidden>
+        <p><strong>This PDF could not be shown.</strong> It may be damaged or use features the
+          viewer does not support. You can still download it and open it with another app.</p>
+        <a class="button" href="{{ download_url }}" download>Download</a>
+      </div>
+    </div>
+  {% elif p.mode == "image" %}
+    <figure class="att-image">
+      <img src="{{ inline_url }}" alt="{{ a.filename }}" data-att-image decoding="async">
+    </figure>
+    <div class="att-fallback" data-image-error role="alert" hidden>
+      <p><strong>This image could not be shown.</strong> Download it to open it with another app.</p>
+    </div>
+  {% elif p.mode == "text" %}
+    {% if p.truncated %}<p class="banner warn att-truncated" role="status">Showing the first {{ text_limit }}. Download the file to see all of it.</p>{% endif %}
+    <pre class="att-code hl" data-language="{{ p.language }}" tabindex="0"><code>{{ p.code }}</code></pre>
+  {% elif p.mode == "corrupt" %}
+    <div class="att-fallback" role="alert" data-att-corrupt>
+      <p><strong>This PDF could not be shown.</strong> The file is damaged or is not really a PDF.
+        You can still download it.</p>
+      <a class="button" href="{{ download_url }}" download>Download</a>
+    </div>
+  {% elif p.mode == "outlook" %}
+    <div class="att-fallback" role="note" data-att-with-outlook>
+      <p><strong>This file is with Outlook.</strong> This is a read-only copy from Outlook on the
+        web: mailhub lists the file but does not download it. Open the message in Outlook to see it.</p>
+      {% if not p.open_url %}<p class="muted">Open Outlook on the web and find the message “{{ a.subject or "(no subject)" }}”.</p>{% endif %}
+    </div>
+  {% elif p.mode == "error" %}
+    <div class="att-fallback" role="alert" data-att-error>
+      <p><strong>mailhub could not get this file.</strong> {{ p.detail }}</p>
+      <a class="button" href="{{ download_url }}" download>Try downloading it</a>
+    </div>
+  {% else %}
+    <div class="att-fallback att-info" data-att-no-preview>
+      <p><strong>No preview for this type of file.</strong> {{ p.detail }}</p>
+      <dl>
+        <dt>Name</dt><dd dir="auto">{{ a.filename }}</dd>
+        <dt>Type</dt><dd>{{ a.content_type or "unknown" }}</dd>
+        <dt>Size</dt><dd>{{ size }}</dd>
+      </dl>
+      <a class="button primary" href="{{ download_url }}" download>Download</a>
+    </div>
+  {% endif %}
+  </div>
+</article>

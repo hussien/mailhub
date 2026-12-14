@@ -19,6 +19,7 @@ dependencies = [
     "icalendar>=7.3.3",
     "recurring-ical-events>=3.10.3",
     "tzlocal>=5.4.5",
+    "pygments>=2.18",
 ]
 
 [project.scripts]
@@ -105,5 +106,5 @@ packages = ["mailhub"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["keyring.*", "factory.*"]
+module = ["keyring.*", "factory.*", "pygments.*"]
 ignore_missing_imports = true

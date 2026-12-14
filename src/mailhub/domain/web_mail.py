@@ -18,18 +18,26 @@ A batch is plain JSON, validated here before anything is stored::
         "to": [{"name", "email"}], "cc": [...],
         "date": "<ISO 8601 with offset>",
         "preview": str, "is_read": bool, "is_flagged": bool, "has_attachments": bool,
-        "body": {"type": "html" | "text", "content": str} | null}]}
+        "body": {"type": "html" | "text", "content": str} | null,
+        "attachments": [{"name": str, "size": int, "content_type": str, "inline": bool,
+                         "content_id": str | null, "ref": str | null}]   # optional
+     }]}
 
 ``listing`` is set when the batch is a complete folder listing from the newest message down to
 ``oldest``: copies in that folder within that range that the listing lacks were deleted or moved
 in Outlook, so they are removed here too. A ``conv:`` row stands for a whole conversation until
 its own messages are collected (Outlook lists conversations, and the messages come when one is
 opened).
+
+``attachments`` is what Outlook's own answer listed for the item (no bytes: ``ref`` is Outlook's
+attachment id). Absent means "not known" (listings do not carry them); a list replaces what was
+known. Each entry is checked on its own: a malformed one is left out, never an error.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -45,6 +53,13 @@ MAX_SUBJECT = 2000
 MAX_PREVIEW = 300
 MAX_ADDRESSES = 100
 MAX_BODY = 2_000_000  # characters
+MAX_ATTACHMENTS = 50  # per message
+MAX_ATT_NAME = 500
+MAX_CONTENT_TYPE = 200
+MAX_CONTENT_ID = 500
+MAX_ATT_REF = 1000
+MAX_ATT_SIZE = 2**31 - 1
+DEFAULT_CONTENT_TYPE = "application/octet-stream"
 SOURCES = ("json", "page")
 COLLECT_KEY = "collect"  # web account config: copy its mail into the unified inbox (default on)
 
@@ -81,6 +96,18 @@ class Address:
 
 
 @dataclass(frozen=True)
+class CollectedAttachment:
+    """One attachment Outlook listed for an item (its bytes stay with Outlook)."""
+
+    name: str
+    size: int = 0
+    content_type: str = DEFAULT_CONTENT_TYPE
+    inline: bool = False
+    content_id: str | None = None
+    ref: str | None = None  # Outlook's attachment id
+
+
+@dataclass(frozen=True)
 class CollectedMessage:
     remote_id: str
     subject: str
@@ -97,6 +124,8 @@ class CollectedMessage:
     has_attachments: bool = False
     body_type: str | None = None  # "html" or "text" when the body was collected
     body: str | None = None
+    # None: not known (left as it is); a tuple (maybe empty): what Outlook listed.
+    attachments: tuple[CollectedAttachment, ...] | None = None
 
     @property
     def is_conversation(self) -> bool:
@@ -180,6 +209,65 @@ def _addresses(value: Any) -> tuple[Address, ...]:
     return tuple(out)
 
 
+_CONTENT_TYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _opt_ident(value: Any, limit: int) -> tuple[bool, str | None]:
+    """(ok, value) for an optional printable id of at most ``limit`` characters."""
+    if value is None or value == "":
+        return True, None
+    if not isinstance(value, str) or len(value) > limit or not value.isprintable():
+        return False, None
+    return True, value
+
+
+def parse_attachment(raw: Any) -> CollectedAttachment | None:
+    """One entry of a message's ``attachments``, or None when it is malformed."""
+    if not isinstance(raw, dict):
+        return None
+    name = raw.get("name")
+    if name is None:
+        name = ""
+    if not isinstance(name, str):
+        return None
+    name = _CONTROL.sub(" ", name).strip()[:MAX_ATT_NAME]
+    size = raw.get("size", 0)
+    if size is None:
+        size = 0
+    if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        return None
+    ctype = raw.get("content_type")
+    if ctype is not None and not isinstance(ctype, str):
+        return None
+    ctype = (ctype or "").split(";", 1)[0].strip().lower()
+    if len(ctype) > MAX_CONTENT_TYPE or not _CONTENT_TYPE.match(ctype):
+        ctype = DEFAULT_CONTENT_TYPE
+    inline = raw.get("inline", False)
+    if inline is None:
+        inline = False
+    if not isinstance(inline, bool):
+        return None
+    ok_cid, content_id = _opt_ident(raw.get("content_id"), MAX_CONTENT_ID)
+    ok_ref, ref = _opt_ident(raw.get("ref"), MAX_ATT_REF)
+    if not (ok_cid and ok_ref) or not (name or ref):
+        return None
+    return CollectedAttachment(name, min(size, MAX_ATT_SIZE), ctype, inline, content_id, ref)
+
+
+def parse_attachments(raw: Any) -> tuple[CollectedAttachment, ...] | None:
+    """A message's ``attachments``: None when absent or not a list (not known), else the
+    well-formed entries (at most MAX_ATTACHMENTS)."""
+    if not isinstance(raw, list):
+        return None
+    out = []
+    for item in raw[:MAX_ATTACHMENTS]:
+        a = parse_attachment(item)
+        if a is not None:
+            out.append(a)
+    return tuple(out)
+
+
 def parse_message(raw: Any) -> CollectedMessage:
     if not isinstance(raw, dict):
         raise ValidationError("a message must be an object")
@@ -210,6 +298,7 @@ def parse_message(raw: Any) -> CollectedMessage:
         has_attachments=_bool(raw.get("has_attachments"), False),
         body_type=body_type,
         body=body,
+        attachments=parse_attachments(raw.get("attachments")),
     )
 
 

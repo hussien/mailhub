@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from mailhub.clock import Clock
@@ -28,6 +28,7 @@ from mailhub.domain.web_mail import (
     COLLECT_KEY,
     CONV_PREFIX,
     Address,
+    CollectedAttachment,
     CollectedBatch,
     CollectedMessage,
     WebFolder,
@@ -41,6 +42,7 @@ from mailhub.storage.models import (
     Account,
     AccountKind,
     AccountState,
+    Attachment,
     Folder,
     Message,
     MessageBody,
@@ -345,8 +347,16 @@ class WebMailService:
                     by_remote[cm.remote_id] = m
                     inserted.append(m)
                     result.inserted += 1
-                elif self._update(m, cm):
-                    result.updated += 1
+                    if cm.attachments is not None:
+                        self._attachments(s, m, cm.attachments)
+                else:
+                    changed = self._update(m, cm)
+                    if cm.attachments is not None and self._attachments(s, m, cm.attachments):
+                        changed = True
+                        if cm.body is None:
+                            self._index(s, m, None)  # the file names are searched too
+                    if changed:
+                        result.updated += 1
                 if cm.body is not None:
                     self._store_body(s, m, cm, now)
                     bodied.append(m)
@@ -357,6 +367,8 @@ class WebMailService:
                         s.flush()
                         replaced[placeholder.id] = m
                         self._move_tags(s, placeholder.id, m.id)
+                        if cm.attachments is None:
+                            self._move_attachments(s, placeholder, m)
                         self._drop(s, [placeholder])
                         result.deleted += 1
             s.flush()
@@ -461,15 +473,102 @@ class WebMailService:
         html = cm.body if cm.body_type == "html" else ""
         text = cm.body if cm.body_type == "text" else ""
         s.flush()
-        s.merge(MessageBody(message_id=m.id, text=text or "", html=html or "", fetched_at=now))
+        s.merge(
+            MessageBody(
+                message_id=m.id,
+                text=text or "",
+                html=html or "",
+                attachments=self._listed(s, m.id),
+                fetched_at=now,
+            )
+        )
         m.body_fetched = True
         self._index(s, m, (text or html_to_text(html or "")))
 
     @staticmethod
-    def _index(s: Session, m: Message, body: str | None) -> None:
+    def _rows(s: Session, message_id: int) -> list[Attachment]:
+        return list(
+            s.scalars(
+                select(Attachment)
+                .where(Attachment.message_id == message_id)
+                .order_by(Attachment.part_index)
+            )
+        )
+
+    @classmethod
+    def _listed(cls, s: Session, message_id: int) -> list[dict[str, object]]:
+        """The attachment rows as the cached body lists them (``message_body.attachments``,
+        which the reader and search's attachment-type filter read)."""
+        return [
+            {
+                "filename": a.filename,
+                "content_type": a.content_type,
+                "size": a.size,
+                "content_id": a.content_id,
+                "inline": a.inline,
+            }
+            for a in cls._rows(s, message_id)
+        ]
+
+    def _attachments(self, s: Session, m: Message, listed: tuple[CollectedAttachment, ...]) -> bool:
+        """Replace the copy's attachment rows with what Outlook listed (no bytes: ``remote_ref``
+        is Outlook's attachment id). True when anything changed."""
+        s.flush()
+        wanted = [(a.name, a.content_type, a.size, a.content_id, a.inline, a.ref) for a in listed]
+        have = [
+            (a.filename, a.content_type, a.size, a.content_id, a.inline, a.remote_ref)
+            for a in self._rows(s, m.id)
+        ]
+        has = any(not a.inline for a in listed) or (not listed and m.has_attachments)
+        if wanted == have:
+            if has != m.has_attachments:
+                m.has_attachments = has
+                return True
+            return False
+        s.execute(delete(Attachment).where(Attachment.message_id == m.id))
+        for index, a in enumerate(listed):
+            s.add(
+                Attachment(
+                    message_id=m.id,
+                    account_id=m.account_id,
+                    part_index=index,
+                    filename=a.name,
+                    content_type=a.content_type,
+                    size=a.size,
+                    content_id=a.content_id,
+                    inline=a.inline,
+                    remote_ref=a.ref,
+                )
+            )
+        s.flush()
+        m.has_attachments = has
+        body = s.get(MessageBody, m.id)
+        if body is not None:
+            body.attachments = self._listed(s, m.id)
+        return True
+
+    def _move_attachments(self, s: Session, old: Message, new: Message) -> None:
+        """A conversation row's attachments go with the message that takes its place (unless
+        that message has its own)."""
+        s.flush()
+        if self._rows(s, new.id) or not self._rows(s, old.id):
+            return
+        s.execute(
+            update(Attachment).where(Attachment.message_id == old.id).values(message_id=new.id)
+        )
+        listed = self._listed(s, new.id)
+        new.has_attachments = new.has_attachments or any(not a["inline"] for a in listed)
+        body = s.get(MessageBody, new.id)
+        if body is not None:
+            body.attachments = listed
+        self._index(s, new, None)
+
+    @classmethod
+    def _index(cls, s: Session, m: Message, body: str | None) -> None:
         if body is None:
             existing = s.get(MessageBody, m.id)
             body = (existing.text or html_to_text(existing.html)) if existing else m.preview
+        names = " ".join(a.filename for a in cls._rows(s, m.id) if not a.inline)
         fts.index_message(
             s,
             m.id,
@@ -477,6 +576,7 @@ class WebMailService:
             sender=m.from_addr,
             recipients=f"{m.to_addrs} {m.cc_addrs}".strip(),
             body=body,
+            attachment_names=names,
         )
 
     @staticmethod

@@ -11,7 +11,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from mailhub.storage.models import Message, MessageBody
+from mailhub.storage.models import Message
 from tests.e2e.conftest import TOKEN, LiveApp
 from tests.greenmail import HOST, IMAP_PORT, SMTP_PORT, GreenMail, Mailbox
 
@@ -92,15 +92,17 @@ def two_accounts(live_app: LiveApp, greenmail: GreenMail) -> dict[str, int]:
         "home": _add_account(live_app, home, "Home", "#16a34a"),
     }
     _wait_for_messages(live_app, 3)
-    # The reader caches a fetched body; the list then shows its first words as the preview.
-    with live_app.app.state.mh.sessions() as s, s.begin():
-        m = s.scalar(select(Message).where(Message.subject == "Quarterly report"))
-        assert m is not None
-        s.add(
-            MessageBody(
-                message_id=m.id, text="Numbers for Q1 are attached.", fetched_at=datetime.now(UTC)
-            )
-        )
+    # A cached body gives the list its preview. The mail has an attachment, so the automatic
+    # attachment prefetch (Sprint 4) downloads its body shortly after sync: wait for it.
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        with live_app.app.state.mh.sessions() as s:
+            m = s.scalar(select(Message).where(Message.subject == "Quarterly report"))
+            if m is not None and m.body_fetched:
+                break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("the attachment prefetch did not cache the body")
     return ids
 
 
@@ -128,7 +130,7 @@ def test_t_mail_01_unified_list_rows(page, live_app: LiveApp, two_accounts) -> N
     # sender, preview, icons, unread weight
     assert lunch.locator(".from").inner_text() == "Dave Doe"
     assert report.locator(".from").inner_text() == "Carol Chen"
-    assert report.locator(".preview").inner_text() == "Numbers for Q1 are attached."
+    assert report.locator(".preview").inner_text() == "Body of Quarterly report"
     assert lunch.locator(".icon.flag").is_visible()
     assert lunch.locator(".icon.attachment").count() == 0
     assert report.locator(".icon.attachment").is_visible()

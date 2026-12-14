@@ -216,6 +216,36 @@ class MessageBody(Base):
     fetched_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
 
+class Attachment(Base):
+    """One attachment (or inline part) of a message, listed across accounts (Sprint 4).
+
+    Rows are written when a body is cached (``ReaderService.store_body``) and, for Outlook on
+    the web copies, from what the collector saw (``remote_ref``). ``part_index`` is the
+    attachment's position in ``parse_message(raw).attachments``, so the bytes can be cut out
+    of the raw message again (``domain.attachments.extract_part``). The bytes themselves live
+    only in the on-disk cache (``storage/blobs.py``), never in the database.
+    """
+
+    __tablename__ = "attachment"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("message.id", ondelete="CASCADE"))
+    account_id: Mapped[int] = mapped_column(ForeignKey("account.id", ondelete="CASCADE"))
+    part_index: Mapped[int] = mapped_column(Integer)
+    filename: Mapped[str] = mapped_column(String(500), default="")
+    content_type: Mapped[str] = mapped_column(String(200), default="application/octet-stream")
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    content_id: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    inline: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Outlook on the web copies: the site's own attachment id (no bytes are downloaded here).
+    remote_ref: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("message_id", "part_index", name="uq_attachment_part"),
+        Index("ix_attachment_account", "account_id"),
+    )
+
+
 class Draft(Base):
     """A message being written. ``version`` increases on every save (optimistic locking)."""
 

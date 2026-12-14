@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from mailhub.web.pages import (
     about,
     accounts,
+    attachments,
     calendar,
     chat,
     compose,
@@ -36,3 +37,4 @@ router.include_router(web_accounts.router)
 router.include_router(about.router)
 router.include_router(calendar.router)
 router.include_router(chat.router)
+router.include_router(attachments.router)
