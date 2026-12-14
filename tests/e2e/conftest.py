@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI
@@ -50,11 +51,23 @@ def greenmail() -> Iterator[GreenMail]:
 
 
 @pytest.fixture
-def live_app(tmp_path: Path) -> Iterator[LiveApp]:
+def live_app_http_transport() -> httpx.AsyncBaseTransport | None:
+    """Override in a test module to route the app's REST calls (Gmail API, Microsoft Graph)
+    to in-process fakes, e.g. ``HostRouter(...).transport``. None: no API fakes."""
+    return None
+
+
+@pytest.fixture
+def live_app(
+    tmp_path: Path, live_app_http_transport: httpx.AsyncBaseTransport | None
+) -> Iterator[LiveApp]:
     port = _free_port()
     settings = Settings(data_dir=tmp_path / "data", port=port)
     app = create_app(
-        settings, secret_store=EncryptedFileSecretStore(tmp_path / "secrets"), session_token=TOKEN
+        settings,
+        secret_store=EncryptedFileSecretStore(tmp_path / "secrets"),
+        session_token=TOKEN,
+        http_transport=live_app_http_transport,
     )
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)

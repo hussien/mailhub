@@ -16,19 +16,22 @@
   {% endif %}
 
   {% if ms.configured %}
-  <form class="ms-start" action="/auth/microsoft/start" method="get">
+  {# A link, not a GET form: the page's CSP (form-action 'self') would block the redirect to
+     Microsoft after a form submission. Alpine keeps the link's connection in step. #}
+  <div class="ms-start" x-data="{ connection: {{ ms_default_connection | tojson | forceescape }} }">
     <fieldset class="ms-connection">
       <legend>Connection</legend>
       <label class="check"><input type="radio" name="connection" value="graph" data-ms-connection="graph"
-             {% if ms_default_connection == 'graph' %}checked{% endif %}> Microsoft Graph (recommended)</label>
+             x-model="connection" {% if ms_default_connection == 'graph' %}checked{% endif %}> Microsoft Graph (recommended)</label>
       <span class="help">Faster changes, all your Outlook folders, and your Outlook calendar.</span>
       <label class="check"><input type="radio" name="connection" value="imap" data-ms-connection="imap"
-             {% if ms_default_connection == 'imap' %}checked{% endif %}> IMAP/SMTP</label>
+             x-model="connection" {% if ms_default_connection == 'imap' %}checked{% endif %}> IMAP/SMTP</label>
       <span class="help">For mailboxes where your organization allows IMAP and SMTP sign-in but not the Graph permissions.</span>
     </fieldset>
-    <p><button type="submit" class="primary" data-ms-signin>Sign in with Microsoft</button>
+    <p><a class="button primary" data-ms-signin href="/auth/microsoft/start?connection={{ ms_default_connection }}"
+          :href="'/auth/microsoft/start?connection=' + encodeURIComponent(connection)">Sign in with Microsoft</a>
       <span class="help">Adds the account, or signs an existing one in again (it keeps its connection).</span></p>
-  </form>
+  </div>
   {% endif %}
 
   <form class="ms-settings" hx-post="/ui/accounts/microsoft" hx-target="#microsoft" hx-swap="outerHTML">
