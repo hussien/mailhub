@@ -30,6 +30,12 @@
     <label class="check"><input type="checkbox" name="{{ key }}" value="1"{% if state.get(key) %} checked{% endif %}> {{ label }}</label>
     {% endfor %}
   </fieldset>
+  <fieldset class="field flags inbox-tabs-filter">
+    <legend>Inbox tabs (any of)</legend>
+    {% for key, label, hint in tab_fields %}
+    <label class="check" title="{{ hint }}"><input type="checkbox" name="tabs" value="{{ key }}"{% if key in state.tabs %} checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+  </fieldset>
   <label class="field">Attachment type
     <select name="attachment_type">
       <option value="">Any</option>

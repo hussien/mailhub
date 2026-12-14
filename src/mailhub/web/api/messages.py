@@ -13,6 +13,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from mailhub.domain.errors import NotFound, ValidationError
+from mailhub.domain.mail_kinds import parse_tabs
 from mailhub.domain.scope import AccountScope
 from mailhub.domain.tags import TagChip, parse_tag_ids
 from mailhub.services.mail import (
@@ -200,6 +201,7 @@ def list_messages(
     flagged: bool = False,
     has_attachment: bool = False,
     tags: Annotated[str | None, Query()] = None,
+    tabs: Annotated[str | None, Query()] = None,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
 ) -> MessagePageOut:
@@ -212,6 +214,7 @@ def list_messages(
             flagged=flagged,
             has_attachment=has_attachment,
             tag_ids=parse_tag_ids(tags),
+            tabs=parse_tabs(tabs),
         ),
         cursor=cursor,
         limit=limit,

@@ -21,6 +21,18 @@
     open.closest(".msg-row").setAttribute("aria-selected", "true");
   });
 
+  // A search from the inbox keeps its tabs (To me, Ads, Meetings): the top-bar form sends the
+  // tabs that are on in the message list. On the search page the filter form has its own.
+  const syncTabs = () => {
+    const field = document.querySelector(".topbar-search [data-search-tabs]");
+    const list = document.getElementById("message-list");
+    if (!field) return;
+    field.value = (list && list.dataset.tabs) || "";
+    field.disabled = !field.value;
+  };
+  document.addEventListener("DOMContentLoaded", syncTabs);
+  document.addEventListener("htmx:afterSettle", syncTabs);
+
   // Keep the top-bar box showing the query being displayed.
   document.addEventListener("htmx:afterSettle", () => {
     const results = document.getElementById("search-results");

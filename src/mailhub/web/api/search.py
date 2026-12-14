@@ -19,6 +19,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
 from mailhub.domain.errors import ValidationError
+from mailhub.domain.mail_kinds import parse_tabs
 from mailhub.domain.scope import AccountScope
 from mailhub.domain.search_query import ServerQuery
 from mailhub.services.search import (
@@ -75,6 +76,7 @@ def build_filters(
     flagged: bool = False,
     has_attachment: bool = False,
     attachment_type: str | None = None,
+    tabs: str | None = None,
 ) -> SearchFilters:
     return SearchFilters(
         from_=(from_ or "").strip() or None,
@@ -87,6 +89,7 @@ def build_filters(
         has_attachment=has_attachment,
         attachment_type=(attachment_type or "").strip() or None,
         tag_ids=parse_tags(tags),
+        tabs=parse_tabs(tabs),
     )
 
 
@@ -160,6 +163,7 @@ async def search(
     flagged: bool = False,
     has_attachment: bool = False,
     attachment_type: str | None = None,
+    tabs: str | None = None,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
     server: bool = False,
@@ -176,6 +180,7 @@ async def search(
         flagged=flagged,
         has_attachment=has_attachment,
         attachment_type=attachment_type,
+        tabs=tabs,
     )
     svc = search_service(request)
     page = svc.search(scope, q, filters, cursor=cursor, limit=limit)

@@ -20,7 +20,8 @@ A batch is plain JSON, validated here before anything is stored::
         "preview": str, "is_read": bool, "is_flagged": bool, "has_attachments": bool,
         "body": {"type": "html" | "text", "content": str} | null,
         "attachments": [{"name": str, "size": int, "content_type": str, "inline": bool,
-                         "content_id": str | null, "ref": str | null}]   # optional
+                         "content_id": str | null, "ref": str | null}],  # optional
+        "item_class": "IPM.Note" | "IPM.Schedule.Meeting.Request ..." | null   # optional
      }]}
 
 ``listing`` is set when the batch is a complete folder listing from the newest message down to
@@ -61,6 +62,9 @@ MAX_ATT_REF = 1000
 MAX_ATT_SIZE = 2**31 - 1
 DEFAULT_CONTENT_TYPE = "application/octet-stream"
 SOURCES = ("json", "page")
+# Web account config: the names Outlook shows for the account's own address (newest first),
+# so "To me" works on conversation copies, which carry recipient names only.
+SELF_NAMES_KEY = "self_names"
 COLLECT_KEY = "collect"  # web account config: copy its mail into the unified inbox (default on)
 
 
@@ -126,6 +130,9 @@ class CollectedMessage:
     body: str | None = None
     # None: not known (left as it is); a tuple (maybe empty): what Outlook listed.
     attachments: tuple[CollectedAttachment, ...] | None = None
+    # Outlook's item class ("IPM.Note", "IPM.Schedule.Meeting.Request"); for a conversation,
+    # the item classes of its messages joined with spaces. None: not known.
+    item_class: str | None = None
 
     @property
     def is_conversation(self) -> bool:
@@ -268,6 +275,17 @@ def parse_attachments(raw: Any) -> tuple[CollectedAttachment, ...] | None:
     return tuple(out)
 
 
+_ITEM_CLASS = re.compile(r"^[A-Za-z0-9.]{1,100}$")
+
+
+def _item_class(value: Any) -> str | None:
+    """Outlook item classes, space separated; anything else is left out."""
+    if not isinstance(value, str):
+        return None
+    classes = [c for c in value.split()[:20] if _ITEM_CLASS.match(c)]
+    return " ".join(dict.fromkeys(classes)) or None
+
+
 def parse_message(raw: Any) -> CollectedMessage:
     if not isinstance(raw, dict):
         raise ValidationError("a message must be an object")
@@ -298,6 +316,7 @@ def parse_message(raw: Any) -> CollectedMessage:
         has_attachments=_bool(raw.get("has_attachments"), False),
         body_type=body_type,
         body=body,
+        item_class=_item_class(raw.get("item_class")),
         attachments=parse_attachments(raw.get("attachments")),
     )
 

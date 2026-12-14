@@ -15,6 +15,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 from mailhub.domain.errors import MailhubError, NotFound, ValidationError
+from mailhub.domain.mail_kinds import TAB_HINTS, TAB_LABELS, InboxTab, parse_tabs, tabs_param
 from mailhub.domain.scope import AccountScope
 from mailhub.domain.tags import parse_tag_ids
 from mailhub.services.mail import ROLE_LABELS, ROLES, MailService, MessageFilters, MessagePage
@@ -48,6 +49,7 @@ class ListState:
     flagged: bool = False
     has_attachment: bool = False
     tags: tuple[int, ...] = ()  # TAG-3: messages with ALL of these tags
+    tabs: frozenset[InboxTab] = frozenset()  # inbox tabs: messages in ANY of them; none = All
 
     @classmethod
     def from_params(cls, params: dict[str, str]) -> ListState:
@@ -66,13 +68,26 @@ class ListState:
             flagged=params.get("flagged", "").lower() in _TRUE,
             has_attachment=params.get("has_attachment", "").lower() in _TRUE,
             tags=tuple(sorted(parse_tag_ids(params.get("tags")))),
+            tabs=parse_tabs(params.get("tabs")),
         )
 
     @property
     def filters(self) -> MessageFilters:
         return MessageFilters(
-            self.unread, self.flagged, self.has_attachment, tag_ids=frozenset(self.tags)
+            self.unread,
+            self.flagged,
+            self.has_attachment,
+            tag_ids=frozenset(self.tags),
+            tabs=self.tabs,
         )
+
+    @property
+    def tabs_param(self) -> str:
+        return tabs_param(self.tabs)
+
+    def tab_toggled(self, tab: InboxTab) -> str:
+        """The tabs after a click on ``tab``: on if it was off, off if it was on."""
+        return tabs_param(self.tabs ^ {tab})
 
     @property
     def tags_param(self) -> str:
@@ -89,6 +104,7 @@ class ListState:
             "flagged": self.flagged,
             "has_attachment": self.has_attachment,
             "tags": self.tags_param,
+            "tabs": self.tabs_param,
         }
         values.update(override)
         out: dict[str, str] = {}
@@ -138,12 +154,53 @@ def _load(db: DbSession, state: ListState, cursor: str | None) -> MessagePage:
     )
 
 
+@dataclass(frozen=True)
+class TabLink:
+    key: str
+    label: str
+    hint: str
+    on: bool
+    url: str
+    unread: int = 0
+
+
+def _tabs(db: DbSession, state: ListState) -> list[TabLink]:
+    """All, To me, Ads, Meetings above the list. A click on a tab turns it on or off (several
+    can be on: their messages together); All turns them all off."""
+    counts = MailService(db).tab_counts(
+        _scope(db),
+        folder_role=None if state.folder_id is not None else state.folder,
+        folder_id=state.folder_id,
+        filters=state.filters,
+    )
+    links = [TabLink("all", "All", "Every message", not state.tabs, state.url(tabs=""))]
+    for tab in InboxTab:
+        links.append(
+            TabLink(
+                tab.value,
+                TAB_LABELS[tab],
+                TAB_HINTS[tab],
+                tab in state.tabs,
+                state.url(tabs=state.tab_toggled(tab)),
+                counts.get(tab, 0),
+            )
+        )
+    return links
+
+
 def _list_context(
-    request: Request, db: DbSession, state: ListState, page: MessagePage, **extra: Any
+    request: Request,
+    db: DbSession,
+    state: ListState,
+    page: MessagePage,
+    *,
+    with_tabs: bool = True,
+    **extra: Any,
 ) -> dict[str, Any]:
     now: datetime = request.app.state.mh.clock.now()
     tag_options = tag_service(request).list_tags(_scope(db))  # Sprint 3 tags: toolbar, filter
     return {
+        "inbox_tabs": _tabs(db, state) if with_tabs else [],
         "state": state,
         "page": page,
         "title": _title(db, state),
@@ -196,7 +253,7 @@ def message_list(request: Request, db: DbSession) -> HTMLResponse:
         state = ListState()
         page = _load(db, state, None)
         cursor = None
-    ctx = _list_context(request, db, state, page)
+    ctx = _list_context(request, db, state, page, with_tabs=not cursor)
     if cursor:  # "Load more": only the next rows (and the next button)
         return render(request, "inbox/_rows.html", ctx)
     return render(request, "inbox/_list.html", ctx)

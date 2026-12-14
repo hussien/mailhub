@@ -17,9 +17,11 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from mailhub.domain.errors import NotFound, ValidationError
+from mailhub.domain.mail_kinds import InboxTab
 from mailhub.domain.scope import AccountScope
 from mailhub.domain.tags import TagChip
 from mailhub.domain.threading import ThreadItem, normalize_subject, parse_ids, thread_of
+from mailhub.services.inbox_tabs import tabs_clause, unread_counts
 from mailhub.services.tags import tags_for
 from mailhub.storage.models import Account, AccountKind, Folder, Message, MessageBody, MessageTag
 from mailhub.storage.repos import IS_MAIL_ACCOUNT
@@ -52,6 +54,8 @@ class MessageFilters:
     has_attachment: bool = False
     # TAG-3: the message must carry ALL of these tags (an empty set means no tag filter).
     tag_ids: frozenset[int] = frozenset()
+    # Inbox tabs: messages in ANY of these (an empty set means All).
+    tabs: frozenset[InboxTab] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -218,6 +222,45 @@ class MailService:
         found = tags_for(self.s, (r.id for r in rows))
         return [replace(r, tags=tuple(found.get(r.id, ()))) for r in rows]
 
+    def _conditions(
+        self,
+        scope: AccountScope,
+        folder_role: str | None,
+        folder_id: int | None,
+        f: MessageFilters,
+        *,
+        tabs: bool = True,
+    ) -> list[Any]:
+        conds: list[Any] = [scope.apply(Message.account_id)]
+        if folder_id is not None:
+            folder = self.s.get(Folder, folder_id)
+            if folder is None or folder.gone or not scope.contains(folder.account_id):
+                raise NotFound("folder not found")
+            conds.append(Message.folder_id == folder_id)
+        elif folder_role is not None:
+            if folder_role not in ROLES:
+                raise ValidationError(f"unknown folder {folder_role!r}")
+            conds.append(Folder.role == folder_role)
+        if f.unread:
+            conds.append(Message.is_read.is_(False))
+        if f.flagged:
+            conds.append(Message.is_flagged.is_(True))
+        if f.has_attachment:
+            conds.append(Message.has_attachments.is_(True))
+        if f.tag_ids:
+            tagged = (
+                select(MessageTag.message_id)
+                .where(MessageTag.tag_id.in_(sorted(f.tag_ids)))
+                .group_by(MessageTag.message_id)
+                .having(func.count(MessageTag.tag_id) == len(f.tag_ids))
+            )
+            conds.append(Message.id.in_(tagged))
+        if tabs:
+            clause = tabs_clause(self.s, f.tabs)
+            if clause is not None:
+                conds.append(clause)
+        return conds
+
     def list_messages(
         self,
         scope: AccountScope,
@@ -232,30 +275,7 @@ class MailService:
         if not 1 <= limit <= MAX_LIMIT:
             raise ValidationError(f"limit must be between 1 and {MAX_LIMIT}")
         f = filters or MessageFilters()
-        q = self._row_query().where(scope.apply(Message.account_id))
-        if folder_id is not None:
-            folder = self.s.get(Folder, folder_id)
-            if folder is None or folder.gone or not scope.contains(folder.account_id):
-                raise NotFound("folder not found")
-            q = q.where(Message.folder_id == folder_id)
-        elif folder_role is not None:
-            if folder_role not in ROLES:
-                raise ValidationError(f"unknown folder {folder_role!r}")
-            q = q.where(Folder.role == folder_role)
-        if f.unread:
-            q = q.where(Message.is_read.is_(False))
-        if f.flagged:
-            q = q.where(Message.is_flagged.is_(True))
-        if f.has_attachment:
-            q = q.where(Message.has_attachments.is_(True))
-        if f.tag_ids:
-            tagged = (
-                select(MessageTag.message_id)
-                .where(MessageTag.tag_id.in_(sorted(f.tag_ids)))
-                .group_by(MessageTag.message_id)
-                .having(func.count(MessageTag.tag_id) == len(f.tag_ids))
-            )
-            q = q.where(Message.id.in_(tagged))
+        q = self._row_query().where(*self._conditions(scope, folder_role, folder_id, f))
         if cursor:
             when, last_id = decode_cursor(cursor)
             q = q.where(or_(Message.date < when, and_(Message.date == when, Message.id < last_id)))
@@ -265,6 +285,25 @@ class MailService:
         rows = self._with_tags(rows[:limit])
         nxt = encode_cursor(rows[-1].date, rows[-1].id) if more and rows else None
         return MessagePage(rows, nxt)
+
+    def tab_counts(
+        self,
+        scope: AccountScope,
+        *,
+        folder_role: str | None = "inbox",
+        folder_id: int | None = None,
+        filters: MessageFilters | None = None,
+    ) -> dict[InboxTab, int]:
+        """Unread messages in each inbox tab of the list being shown (its other filters
+        apply, its chosen tabs do not)."""
+        f = filters or MessageFilters()
+        base = (
+            select(Message.id)
+            .join(Folder, Folder.id == Message.folder_id)
+            .where(Folder.gone.is_(False))
+            .where(*self._conditions(scope, folder_role, folder_id, f, tabs=False))
+        )
+        return unread_counts(self.s, base)
 
     def get_message(self, scope: AccountScope, message_id: int) -> MessageRow:
         r = self.s.execute(

@@ -23,10 +23,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from mailhub.clock import Clock
 from mailhub.domain.errors import NotFound, ValidationError
+from mailhub.domain.mail_kinds import is_ad, looks_like_reply, meeting_from_web
 from mailhub.domain.mime import html_to_text
 from mailhub.domain.web_mail import (
     COLLECT_KEY,
     CONV_PREFIX,
+    SELF_NAMES_KEY,
     Address,
     CollectedAttachment,
     CollectedBatch,
@@ -55,6 +57,7 @@ log = logging.getLogger(__name__)
 NEED_ITEMS = 20
 DEFAULT_INTERVAL = 300  # seconds between collections while the window is open
 STALE_AFTER = timedelta(minutes=30)
+MAX_SELF_NAMES = 5
 
 
 @dataclass
@@ -334,6 +337,7 @@ class WebMailService:
             if not collect_enabled(a):
                 return result
             folder = self._folder(s, a.id, batch.folder)
+            self._learn_names(a, batch)
             rows = s.scalars(select(Message).where(Message.folder_id == folder.id)).all()
             by_remote = {m.remote_id: m for m in rows}
             now = self._clock.now()
@@ -349,12 +353,14 @@ class WebMailService:
                     result.inserted += 1
                     if cm.attachments is not None:
                         self._attachments(s, m, cm.attachments)
+                    self._classify(m, cm)
                 else:
                     changed = self._update(m, cm)
                     if cm.attachments is not None and self._attachments(s, m, cm.attachments):
                         changed = True
                         if cm.body is None:
                             self._index(s, m, None)  # the file names are searched too
+                    changed = self._classify(m, cm) or changed
                     if changed:
                         result.updated += 1
                 if cm.body is not None:
@@ -442,6 +448,40 @@ class WebMailService:
         )
         s.add(m)
         return m
+
+    @staticmethod
+    def _classify(m: Message, cm: CollectedMessage) -> bool:
+        """The inbox-tab flags of a copy (``domain/mail_kinds.py``). Outlook's lists carry no
+        headers, so ads are judged by the sender and subject; meetings by the item class or a
+        calendar attachment. A batch that does not know either keeps what the row had."""
+        listed = [(a.content_type, a.name) for a in cm.attachments or ()]
+        meeting = meeting_from_web(
+            cm.item_class, subject=m.subject, from_addr=m.from_addr, attachment_types=listed
+        )
+        if not meeting and cm.item_class is None and cm.attachments is None:
+            meeting = m.is_meeting
+        ad = is_ad(from_addr=m.from_addr, subject=m.subject, is_reply=looks_like_reply(m.subject))
+        changed = (m.is_ad, m.is_meeting) != (ad, meeting)
+        m.is_ad, m.is_meeting, m.kinds_checked = ad, meeting, True
+        return changed
+
+    @staticmethod
+    def _learn_names(a: Account, batch: CollectedBatch) -> None:
+        """Remember the names Outlook shows for the account's own address: Outlook lists
+        conversations with recipient names only, and "To me" matches those names."""
+        own = a.email.strip().lower()
+        seen = [
+            x.name.strip()
+            for cm in batch.messages
+            for x in (*cm.to, *cm.cc)
+            if x.email.strip().lower() == own and x.name.strip() and "," not in x.name
+        ]
+        if not seen:
+            return
+        known = [str(n) for n in (a.config or {}).get(SELF_NAMES_KEY, []) if isinstance(n, str)]
+        names = list(dict.fromkeys([*seen, *known]))[:MAX_SELF_NAMES]
+        if names != known:
+            a.config = {**(a.config or {}), SELF_NAMES_KEY: names}
 
     @staticmethod
     def _update(m: Message, cm: CollectedMessage) -> bool:

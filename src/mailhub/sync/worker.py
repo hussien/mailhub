@@ -92,6 +92,12 @@ class AccountWorker:
         """Download one full message (used by the reader to fill the body cache)."""
         return await self._provider().fetch_body(folder, remote_id)
 
+    async def fetch_headers(self, folder: str, remote_ids: list[str]) -> list[tuple[str, bytes]]:
+        """Headers of stored messages, again (the inbox tabs backfill): (remote id, bytes) of
+        those the server still has."""
+        found = await self._provider().fetch_headers(folder, remote_ids)
+        return [(m.remote_id, m.header_bytes) for m in found]
+
     async def server_search(
         self, query: ServerQuery, folder_ids: frozenset[int] | None = None
     ) -> list[int]:

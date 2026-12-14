@@ -230,6 +230,7 @@
       has_attachments: o.HasAttachments === true,
       body: body(o.UniqueBody) || body(o.NewBodyContent) || body(o.Body),
       attachments: attachments(o),
+      item_class: cls || null, // inbox tabs: meeting requests are IPM.Schedule.Meeting.*
     };
   }
 
@@ -251,6 +252,13 @@
       is_read: Number(o.UnreadCount) === 0,
       is_flagged: o.FlagStatus === "Flagged",
       has_attachments: o.HasAttachments === true,
+      // Inbox tabs: a conversation knows its messages' item classes and recipients' names.
+      item_class: (Array.isArray(o.ItemClasses) ? o.ItemClasses : []).map(str).filter(Boolean).join(" ") || null,
+      to: (Array.isArray(o.UniqueRecipients) ? o.UniqueRecipients : [])
+        .map(str)
+        .filter(Boolean)
+        .slice(0, 100)
+        .map((n) => ({ name: n, email: "" })),
     };
   }
 

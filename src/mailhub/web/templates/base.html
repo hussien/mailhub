@@ -49,6 +49,8 @@
     <form class="topbar-search" role="search" action="/ui/search" method="get">
       <input type="search" name="q" value="{{ search_q | default('') }}" placeholder="Search mail"
              aria-label="Search mail" autocomplete="off">
+      {# The inbox tabs that are on (search.js fills it from the list; empty: not sent). #}
+      <input type="hidden" name="tabs" value="" disabled data-search-tabs>
     </form>
     <a class="topbar-link" href="/ui/attachments">Attachments</a>
     {# Tag management entry (Sprint 3, tags group). #}
