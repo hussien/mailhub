@@ -122,10 +122,15 @@ class BlobCache:
     async def put(self, key: str, data: bytes) -> Blob:
         """Store ``data`` under ``key``; written off the event loop, renamed when complete."""
         tmp = self._new_tmp()
+        writer = asyncio.ensure_future(asyncio.to_thread(_write, tmp, data))
         try:
-            await asyncio.to_thread(_write, tmp, data)
+            await asyncio.shield(writer)
             return self._commit(key, tmp, len(data))
         except BaseException:
+            # Cancelled: let the writer thread close its file first (Windows cannot delete a
+            # file that is still open), then remove it.
+            with contextlib.suppress(BaseException):
+                await writer
             with contextlib.suppress(OSError):
                 tmp.unlink()
             raise
