@@ -1,0 +1,19 @@
+{# The attachments list. Reloaded whole on filter and account-scope changes. #}
+<div id="att-list" class="att-list" hx-get="{{ state.url('/ui/attachments/list') }}"
+     hx-trigger="scope-changed from:body" hx-swap="outerHTML" hx-disinherit="*" aria-live="polite">
+  {% if pending %}
+  <div class="banner warn att-pending" role="status">
+    <span>{{ pending }} message{{ "s" if pending != 1 }} with attachments not downloaded yet.</span>
+    <button type="button" class="primary" hx-post="/ui/attachments/prefetch" hx-include="#att-filters"
+            hx-target="#att-list" hx-swap="outerHTML" data-att-prefetch>Download them</button>
+  </div>
+  {% endif %}
+  {% if notice %}<div class="banner ok" role="status">{{ notice }}</div>{% endif %}
+  {% if rows %}
+  <ul class="att-rows" aria-label="Attachments">
+    {% include "attachments/_rows.html" %}
+  </ul>
+  {% else %}
+  <p class="empty">{% if state.type or state.sender or state.name %}No attachments match these filters.{% else %}No attachments in the selected accounts yet.{% endif %}</p>
+  {% endif %}
+</div>

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ a.filename }} · MailHub{% endblock %}
+{% block sidebar %}
+<div id="account-picker" hx-get="/ui/accounts/picker" hx-trigger="load"></div>
+<p class="att-back"><a href="/ui/attachments">All attachments</a></p>
+{% endblock %}
+{% block main %}
+<section class="att-standalone" aria-label="Attachment">{% include "attachments/_viewer.html" %}</section>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% for a in rows %}
+<li class="att-row{% if a.read_only %} read-only{% endif %}" data-attachment-id="{{ a.id }}" data-account-id="{{ a.account_id }}" style="--acct: {{ a.account_color }}">
+  <a class="att-open" href="/ui/attachments/{{ a.id }}" data-att-view>
+    <span class="att-type att-type-{{ a.kind.value }}" aria-hidden="true">{{ (a.extension or "file")[:4] }}</span>
+    <span class="att-name" dir="auto">{{ a.filename }}</span>
+    <span class="acct-chip" title="{{ a.account_name }}">{{ a.account_name }}</span>
+    <span class="att-from" dir="auto" title="{{ a.from_addr }}">{{ sender(a.from_addr) }}</span>
+    <span class="att-subject" dir="auto">{{ a.subject or "(no subject)" }}</span>
+    <span class="att-size">{{ size(a.size) }}</span>
+    <time class="att-date" datetime="{{ a.date.isoformat() }}">{{ fmt_date(a.date) }}</time>
+  </a>
+  {% if not a.read_only %}
+  <a class="att-download" href="{{ content_url(a.id) }}" download title="Download {{ a.filename }}"
+     aria-label="Download {{ a.filename }}"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+  {% endif %}
+</li>
+{% endfor %}
+{% if more_url %}
+<li class="load-more-row"><button type="button" class="load-more" hx-get="{{ more_url }}"
+    hx-target="closest .load-more-row" hx-swap="outerHTML">Load more</button></li>
+{% endif %}
