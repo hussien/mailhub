@@ -133,9 +133,11 @@ def _relevant(folder: str) -> frozenset[str]:
 _FOLD = re.compile(r"\r?\n(?=[ \t])")
 
 
-def rebuild_headers(headers: Iterable[dict[str, Any]]) -> bytes:
+def rebuild_headers(headers: Iterable[dict[str, Any]], labels: Iterable[str] = ()) -> bytes:
     """Header bytes from ``payload.headers`` of a ``format=metadata`` message (all headers
-    kept, Content-Type included, so ``multipart/mixed`` still marks attachments)."""
+    kept, Content-Type included, so ``multipart/mixed`` still marks attachments). The message's
+    Gmail categories go in an ``X-Gmail-Labels`` line (as in Google Takeout), so the inbox tabs
+    see Gmail's Promotions category."""
     lines = []
     for h in headers:
         name = str(h.get("name") or "").strip()
@@ -144,6 +146,9 @@ def rebuild_headers(headers: Iterable[dict[str, Any]]) -> bytes:
         value = _FOLD.sub("", str(h.get("value") or ""))
         value = value.replace("\r", " ").replace("\n", " ")
         lines.append(f"{name}: {value}")
+    categories = [str(x) for x in labels if str(x).startswith("CATEGORY_")]
+    if categories:
+        lines.append(f"X-Gmail-Labels: {', '.join(categories)}")
     return ("\r\n".join(lines) + "\r\n\r\n").encode("utf-8", "replace")
 
 
@@ -301,7 +306,9 @@ class GmailProvider:
             internal = datetime.fromtimestamp(int(m["internalDate"]) / 1000, UTC)
         return RemoteMessage(
             remote_id=str(m["id"]),
-            header_bytes=rebuild_headers((m.get("payload") or {}).get("headers") or []),
+            header_bytes=rebuild_headers(
+                (m.get("payload") or {}).get("headers") or [], m.get("labelIds") or []
+            ),
             flags=flags_of(m.get("labelIds") or []),
             internal_date=internal,
             size=int(m.get("sizeEstimate") or 0),

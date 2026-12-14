@@ -14,7 +14,8 @@ add to the account selection, the folder, the other filters and search; they nev
   of email-marketing services, marketing senders (``newsletter@``, ``news.brand.com``, the
   services' own sending domains) and sale words in the subject. Discussion lists (a
   ``List-Post`` header), replies and notification senders (``notifications@github.com``) count
-  against it. Gmail's own Promotions category (``CATEGORY_PROMOTIONS``) is an ad outright.
+  against it. Gmail's own Promotions category (``CATEGORY_PROMOTIONS``, passed by the Gmail
+  adapter as an ``X-Gmail-Labels`` header line) is an ad outright.
 * **Meetings**: meeting invitations, their updates and cancellations: a ``text/calendar`` or
   ``.ics`` part (its METHOD is not REPLY or COUNTER), Exchange's
   ``Content-Class: urn:content-classes:calendarmessage``, Google Calendar's invitation mail and,
@@ -274,6 +275,9 @@ def is_ad(
         score -= 3
     if header is None:
         return score >= AD_THRESHOLD_NO_HEADERS
+    gmail = [x.strip().upper() for x in header("X-Gmail-Labels").split(",")]
+    if GMAIL_PROMOTIONS in gmail:
+        return True
     if header("List-Unsubscribe"):
         score += 2
         if header("List-Unsubscribe-Post"):

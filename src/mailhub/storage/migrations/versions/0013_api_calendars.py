@@ -19,6 +19,11 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Changing ``source`` copies the ``calendar`` table (a batch). Dropping the old table fires
+    # ON DELETE CASCADE, which deleted every event, MailHub's own calendar's included: the
+    # events are kept aside and put back.
+    conn = op.get_bind()
+    conn.exec_driver_sql("CREATE TEMP TABLE keep_calendar_event AS SELECT * FROM calendar_event")
     with op.batch_alter_table("calendar") as batch:
         batch.alter_column(
             "source",
@@ -35,18 +40,21 @@ def upgrade() -> None:
         )
         batch.add_column(sa.Column("sync_token", sa.Text(), nullable=True))
         batch.add_column(sa.Column("window_end", sa.DateTime(timezone=True), nullable=True))
-    with op.batch_alter_table("calendar_event") as batch:
-        batch.add_column(sa.Column("remote_id", sa.String(length=500), nullable=True))
-        batch.add_column(sa.Column("etag", sa.String(length=200), nullable=True))
-        batch.add_column(sa.Column("series_id", sa.String(length=500), nullable=True))
+    conn.exec_driver_sql("DELETE FROM calendar_event")
+    conn.exec_driver_sql("INSERT INTO calendar_event SELECT * FROM keep_calendar_event")
+    conn.exec_driver_sql("DROP TABLE keep_calendar_event")
+    # Plain ADD COLUMN: nothing refers to calendar_event, but there is no need to copy it.
+    op.add_column("calendar_event", sa.Column("remote_id", sa.String(length=500), nullable=True))
+    op.add_column("calendar_event", sa.Column("etag", sa.String(length=200), nullable=True))
+    op.add_column("calendar_event", sa.Column("series_id", sa.String(length=500), nullable=True))
 
 
 def downgrade() -> None:
     op.execute("DELETE FROM calendar WHERE source IN ('google', 'graph')")
-    with op.batch_alter_table("calendar_event") as batch:
-        batch.drop_column("series_id")
-        batch.drop_column("etag")
-        batch.drop_column("remote_id")
+    for column in ("series_id", "etag", "remote_id"):  # SQLite's own DROP COLUMN (3.35+)
+        op.execute(f"ALTER TABLE calendar_event DROP COLUMN {column}")
+    conn = op.get_bind()
+    conn.exec_driver_sql("CREATE TEMP TABLE keep_calendar_event AS SELECT * FROM calendar_event")
     with op.batch_alter_table("calendar") as batch:
         batch.drop_column("window_end")
         batch.drop_column("sync_token")
@@ -59,3 +67,6 @@ def downgrade() -> None:
             type_=sa.String(length=5),
             existing_nullable=False,
         )
+    conn.exec_driver_sql("DELETE FROM calendar_event")
+    conn.exec_driver_sql("INSERT INTO calendar_event SELECT * FROM keep_calendar_event")
+    conn.exec_driver_sql("DROP TABLE keep_calendar_event")

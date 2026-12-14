@@ -237,3 +237,32 @@ def test_t_tab_04_outlook_web_item_classes() -> None:
     assert not web(None)
     assert web(None, attachment_types=[("application/octet-stream", "invite.ics")])
     assert not web("IPM.Schedule.Meeting.Request", subject="Declined: Lab meeting")
+
+
+def test_t_tab_03_gmail_promotions_category() -> None:
+    from mailhub.providers.google.gmail import rebuild_headers
+
+    headers = [
+        {"name": "From", "value": "Alice <alice@example.com>"},
+        {"name": "Subject", "value": "Hi"},
+    ]
+    promo = rebuild_headers(headers, ["INBOX", "CATEGORY_PROMOTIONS", "UNREAD"])
+    assert b"X-Gmail-Labels: CATEGORY_PROMOTIONS" in promo
+    assert parse_message(promo, headers_only=True).is_ad
+    plain = rebuild_headers(headers, ["INBOX", "CATEGORY_PERSONAL"])
+    assert not parse_message(plain, headers_only=True).is_ad
+
+
+def test_t_tab_04_graph_meeting_messages() -> None:
+    from mailhub.providers.graph.mail import synthesize_headers
+
+    base = {"id": "1", "subject": "Lab meeting", "from": {"emailAddress": {"address": "b@x.org"}}}
+
+    def meeting(**kw: object) -> bool:
+        return parse_message(synthesize_headers({**base, **kw}), headers_only=True).is_meeting
+
+    assert meeting(**{"@odata.type": "#microsoft.graph.eventMessageRequest"})
+    assert meeting(meetingMessageType="meetingCancelled")
+    assert not meeting(meetingMessageType="meetingAccepted")
+    assert not meeting(**{"@odata.type": "#microsoft.graph.eventMessageResponse"})
+    assert not meeting()
