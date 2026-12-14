@@ -1,4 +1,4 @@
-<section id="message-list" aria-label="Messages" data-folder-key="{{ state.key }}" data-tags="{{ state.tags_param }}"
+<section id="message-list" aria-label="Messages" data-folder-key="{{ state.key }}" data-tags="{{ state.tags_param }}" data-tabs="{{ state.tabs_param }}"
          hx-get="{{ self_url }}" hx-trigger="scope-changed from:body, sse:mail.changed, tags-changed from:body, sse:tags.changed"
          hx-swap="outerHTML" hx-disinherit="*">
 {# hx-disinherit: rows open the reader into #reader with their own swap, not the list's. #}
@@ -14,6 +14,17 @@
       <button type="button" class="primary new-message" hx-get="/ui/compose/new" hx-target="#reader">New message</button>
     </div>
     <div class="refresh-status muted small" role="status" aria-live="polite"></div>
+    {% if inbox_tabs %}
+    {# Inbox tabs: several can be on at once (their messages together); All turns them off. #}
+    <nav class="inbox-tabs" role="group" aria-label="Inbox tabs (choose one or several)">
+      {% for t in inbox_tabs %}
+      <button type="button" class="inbox-tab" data-tab="{{ t.key }}" aria-pressed="{{ 'true' if t.on else 'false' }}"
+              title="{{ t.hint }}" hx-get="{{ t.url }}" hx-target="#message-list" hx-swap="outerHTML">
+        <span class="tab-label">{{ t.label }}</span>{% if t.unread %} <span class="tab-count" aria-label="{{ t.unread }} unread">{{ t.unread }}</span>{% endif %}
+      </button>
+      {% endfor %}
+    </nav>
+    {% endif %}
     <div class="list-filters" role="group" aria-label="Filters">
       {% for key, label, on in filter_links %}
       <button type="button" class="chip" aria-pressed="{{ 'true' if on else 'false' }}"

@@ -48,6 +48,7 @@ from mailhub.services.activity import ActivityLog
 from mailhub.services.attachments import AttachmentService, AutoPrefetch
 from mailhub.services.calendar import CalendarService, Fetch, fetch_feed
 from mailhub.services.chat_apps import ChatAppService
+from mailhub.services.inbox_tabs import KindsBackfill
 from mailhub.services.google import GoogleOAuthLike, GoogleSignIn
 from mailhub.services.mail_actions import MailActions
 from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
@@ -225,6 +226,11 @@ def create_app(
     async def fetch_raw(account_id: int, folder: str, remote_id: str) -> bytes:
         return await sync.worker(account_id).fetch_body(folder, remote_id)
 
+    async def fetch_headers(
+        account_id: int, folder: str, remote_ids: list[str]
+    ) -> list[tuple[str, bytes]]:
+        return await sync.worker(account_id).fetch_headers(folder, remote_ids)
+
     actions = MailActions(sessions, the_clock, on_queued=sync.kick, activity=activity)
     # Bodies downloaded for the attachments list are stored exactly like the reader does.
     body_store = ReaderService(sessions, the_clock, actions, fetch_raw, bus)
@@ -315,17 +321,23 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         outbox.recover()  # in-flight rows from a crash go back to the queue
         prefetcher: AutoPrefetch | None = None
-        unsubscribe: Callable[[], None] | None = None
+        backfill: KindsBackfill | None = None
+        unsubscribe: list[Callable[[], None]] = []
         if start_sync:
             # Light automatic prefetch after sync passes, so the attachments list fills itself.
             prefetcher = AutoPrefetch(state.attachments, the_clock)
-            unsubscribe = bus.subscribe(prefetcher.on_event)
+            unsubscribe.append(bus.subscribe(prefetcher.on_event))
+            # Inbox tabs for mail stored before them: headers read again after a sync pass.
+            backfill = KindsBackfill(sessions, fetch_headers, bus)
+            unsubscribe.append(bus.subscribe(backfill.on_event))
             sync.start_all()
         yield
-        if unsubscribe is not None:
-            unsubscribe()
+        for undo in unsubscribe:
+            undo()
         if prefetcher is not None:
             await prefetcher.stop()
+        if backfill is not None:
+            await backfill.stop()
         await sync.stop_all()
 
     app = FastAPI(

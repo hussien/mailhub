@@ -323,6 +323,8 @@ class ReaderService:
             m.preview = parsed.preview
             replace_attachments(s, m, parsed.attachments)
             m.has_attachments = any(not a.inline for a in parsed.attachments)
+            # The full message: its headers and calendar parts settle the inbox tabs.
+            m.is_ad, m.is_meeting, m.kinds_checked = parsed.is_ad, parsed.is_meeting, True
             fts.index_message(
                 s,
                 m.id,

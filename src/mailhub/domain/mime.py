@@ -18,6 +18,14 @@ from email.header import decode_header, make_header
 from email.message import Message
 from email.utils import getaddresses, parsedate_to_datetime
 
+from mailhub.domain.mail_kinds import (
+    calendar_method,
+    is_ad,
+    is_calendar_part,
+    meeting_from_headers,
+    meeting_from_parts,
+)
+
 SYNTHETIC_DOMAIN = "mailhub.local"
 _WS = re.compile(r"\s+")
 _TAGS = re.compile(r"<(script|style)\b.*?</\1>|<[^>]+>", re.S | re.I)
@@ -47,6 +55,11 @@ class ParsedMessage:
     text_body: str = ""
     html_body: str = ""
     attachments: list[AttachmentMeta] = field(default_factory=list)
+    # Inbox tabs (``domain/mail_kinds.py``): marketing mail, and a meeting invitation. With
+    # ``headers_only`` they come from the headers; a full parse also reads calendar parts.
+    is_ad: bool = False
+    is_meeting: bool = False
+    calendar_methods: list[str] = field(default_factory=list)
 
     @property
     def preview(self) -> str:
@@ -133,6 +146,7 @@ class _Leaf:
     is_body: bool
     content_id: str | None
     charset: str | None
+    ctype_header: str = ""
 
 
 def _leaves(msg: Message) -> Iterator[_Leaf]:
@@ -164,6 +178,7 @@ def _leaves(msg: Message) -> Iterator[_Leaf]:
             is_body=is_body,
             content_id=cid.strip() if cid else None,
             charset=part.get_content_charset(),
+            ctype_header=str(part.get("Content-Type") or ""),
         )
 
 
@@ -176,6 +191,8 @@ def _walk_parts(msg: Message, out: ParsedMessage) -> None:
             elif leaf.ctype == "text/html" and not out.html_body:
                 out.html_body = text
             continue
+        if is_calendar_part(leaf.ctype, leaf.filename or ""):
+            out.calendar_methods.append(calendar_method(leaf.payload, leaf.ctype_header))
         out.attachments.append(
             AttachmentMeta(
                 filename=leaf.filename or f"part.{leaf.ctype.split('/')[-1]}",
@@ -232,6 +249,30 @@ def parse_message(raw: bytes, *, headers_only: bool = False) -> ParsedMessage:
         in_reply_to=next(iter(_msgids(_header(msg, "In-Reply-To"))), None),
         references=_msgids(_header(msg, "References")),
     )
+
+    def header(name: str) -> str:
+        return _header(msg, name)
+
+    parsed.is_ad = is_ad(
+        from_addr=parsed.from_addr,
+        subject=parsed.subject,
+        header=header,
+        header_names=_header_names(msg),
+        is_reply=bool(parsed.in_reply_to),
+    )
+    parsed.is_meeting = meeting_from_headers(
+        header, subject=parsed.subject, from_addr=parsed.from_addr
+    )
     if not headers_only:
         _walk_parts(msg, parsed)
+        from_parts = meeting_from_parts(parsed.calendar_methods, subject=parsed.subject)
+        if from_parts is not None:
+            parsed.is_meeting = from_parts
     return parsed
+
+
+def _header_names(msg: Message) -> list[str]:
+    try:
+        return [str(k) for k in msg]
+    except Exception:  # pragma: no cover - compat32 keeps whatever it parsed
+        return []

@@ -11,7 +11,7 @@ from datetime import datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from mailhub.domain.mime import parse_message
+from mailhub.domain.mime import ParsedMessage, parse_message
 from mailhub.providers.base import ChangeSet
 from mailhub.storage import fts
 from mailhub.storage.models import Folder, Message, OperationStatus, PendingOperation
@@ -30,6 +30,11 @@ class ApplyStats:
     @property
     def changed(self) -> bool:
         return bool(self.inserted or self.rematched or self.updated or self.deleted)
+
+
+def set_kinds(m: Message, parsed: ParsedMessage) -> None:
+    """The inbox-tab flags of a row from its parsed headers (``domain/mail_kinds.py``)."""
+    m.is_ad, m.is_meeting, m.kinds_checked = parsed.is_ad, parsed.is_meeting, True
 
 
 def _flag_state(flags: frozenset[str]) -> tuple[bool, bool]:
@@ -80,6 +85,11 @@ def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) ->
         is_read, is_flagged = _flag_state(rm.flags)
         existing = by_remote.get(rm.remote_id)
         if existing is not None:
+            if not existing.kinds_checked and rm.header_bytes:
+                before = (existing.is_ad, existing.is_meeting)
+                set_kinds(existing, parse_message(rm.header_bytes, headers_only=True))
+                if (existing.is_ad, existing.is_meeting) != before:
+                    stats.updated += 1
             if rm.remote_id in pending:
                 continue
             if (existing.is_read, existing.is_flagged) != (is_read, is_flagged):
@@ -94,6 +104,7 @@ def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) ->
             m = stale.pop(0)
             m.remote_id = rm.remote_id
             m.is_read, m.is_flagged = is_read, is_flagged
+            set_kinds(m, parsed)
             by_remote[rm.remote_id] = m
             stats.rematched += 1
             continue
@@ -115,6 +126,9 @@ def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) ->
             is_read=is_read,
             is_flagged=is_flagged,
             has_attachments=b"multipart/mixed" in ctype,
+            is_ad=parsed.is_ad,
+            is_meeting=parsed.is_meeting,
+            kinds_checked=True,
         )
         s.add(new_row)
         s.flush()

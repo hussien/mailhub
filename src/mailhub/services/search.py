@@ -17,6 +17,7 @@ Filters (each alone or combined, also with empty text):
   extension). A message whose body is not cached yet has no attachment list: it matches when
   ``has_attachments`` is set (the header-only guess), so it is not silently missed.
 * ``tag_ids``: the message must carry ALL of the given tags.
+* ``tabs``: inbox tabs (To me, Ads, Meetings): the message is in ANY of them.
 
 Server search (``search_server``) runs per account in scope, in parallel, each with a timeout.
 It goes through an injected ``ServerSearcher`` (the account's sync worker in the app), which
@@ -42,6 +43,7 @@ from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from mailhub.domain.activity import describe_search
 from mailhub.domain.errors import AuthExpired, MailhubError, ValidationError
+from mailhub.domain.mail_kinds import TAB_LABELS, InboxTab
 from mailhub.domain.mime import html_to_text
 from mailhub.domain.scope import AccountScope
 from mailhub.domain.search_query import (
@@ -54,6 +56,7 @@ from mailhub.domain.search_query import (
     snippet,
 )
 from mailhub.services.activity import ActivityLog
+from mailhub.services.inbox_tabs import tabs_clause
 from mailhub.services.mail import ROLES, MailService, MessageRow, safe_color
 from mailhub.storage.models import (
     Account,
@@ -93,6 +96,7 @@ class SearchFilters:
     has_attachment: bool = False
     attachment_type: str | None = None
     tag_ids: tuple[int, ...] = ()
+    tabs: frozenset[InboxTab] = frozenset()  # inbox tabs: in ANY of them
 
     def __post_init__(self) -> None:
         for d in (self.after, self.before):
@@ -191,6 +195,8 @@ def _filter_words(f: SearchFilters) -> list[str]:
         out.append(f"attachment type {f.attachment_type}")
     if f.tag_ids:
         out.append(f"{len(f.tag_ids)} tag{'s' if len(f.tag_ids) > 1 else ''}")
+    if f.tabs:
+        out.append(" or ".join(TAB_LABELS[t] for t in InboxTab if t in f.tabs))
     return out
 
 
@@ -219,8 +225,10 @@ class SearchService:
     # -- filters ----------------------------------------------------------------------------
 
     @staticmethod
-    def _filtered(q: Any, scope: AccountScope, f: SearchFilters) -> Any:
+    def _filtered(q: Any, scope: AccountScope, f: SearchFilters, s: Session) -> Any:
         q = q.where(scope.apply(Message.account_id))
+        if f.tabs:
+            q = q.where(tabs_clause(s, f.tabs))
         if f.from_:
             q = q.where(Message.from_addr.ilike(_like(f.from_.strip()), escape="\\"))
         if f.to:
@@ -322,7 +330,7 @@ class SearchService:
             return SearchPage([], None, parsed)
         with self._sessions() as s:
             mail = MailService(s)
-            q = self._filtered(mail._row_query(), scope, f)
+            q = self._filtered(mail._row_query(), scope, f, s)
             if expr is not None:
                 hits = _fts_hits(expr)
                 rank = hits.c.rank
@@ -414,7 +422,7 @@ class SearchService:
                 .join(Folder, Folder.id == Message.folder_id)
                 .where(Folder.gone.is_(False))
             )
-            q = self._filtered(q, scope, f)
+            q = self._filtered(q, scope, f, s)
             if expr is not None:
                 hits = _fts_hits(expr)
                 q = q.join(hits, hits.c.mid == Message.id)
@@ -517,7 +525,7 @@ class SearchService:
             return []
         with self._sessions() as s:
             mail = MailService(s)
-            q = self._filtered(mail._row_query(), scope, f).where(Message.id.in_(new_ids))
+            q = self._filtered(mail._row_query(), scope, f, s).where(Message.id.in_(new_ids))
             q = q.order_by(Message.date.desc(), Message.id.desc())
             rows: list[tuple[MessageRow, float | None]] = []
             seen = set(local_keys)

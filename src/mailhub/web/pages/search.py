@@ -20,6 +20,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 from mailhub.domain.errors import ValidationError
+from mailhub.domain.mail_kinds import TAB_HINTS, TAB_LABELS, InboxTab
 from mailhub.domain.search_query import ATTACHMENT_TYPES
 from mailhub.services.mail import ROLE_LABELS, ROLES
 from mailhub.services.search import SearchFilters, SearchPage, SearchService
@@ -55,6 +56,7 @@ class SearchState:
 
     values: dict[str, str] = field(default_factory=dict)
     tags: tuple[str, ...] = ()
+    tabs: tuple[str, ...] = ()  # inbox tabs: to_me, ads, meetings (any of them)
 
     @classmethod
     def from_request(cls, request: Request) -> SearchState:
@@ -63,7 +65,10 @@ class SearchState:
         for key, _ in FLAG_FIELDS:
             values[key] = "1" if (qp.get(key) or "").lower() in _TRUE else ""
         tags = tuple(t for raw in qp.getlist("tags") for t in raw.split(",") if t.strip().isdigit())
-        return cls(values, tags)
+        known = {t.value for t in InboxTab}
+        asked = {t.strip() for raw in qp.getlist("tabs") for t in raw.split(",")}
+        tabs = tuple(t.value for t in InboxTab if t.value in asked & known)
+        return cls(values, tags, tabs)
 
     def get(self, key: str) -> str:
         return self.values.get(key, "")
@@ -85,12 +90,15 @@ class SearchState:
             flagged=bool(v.get("flagged")),
             has_attachment=bool(v.get("has_attachment")),
             attachment_type=v.get("attachment_type"),
+            tabs=",".join(self.tabs),
         )
 
     def params(self, **extra: str) -> dict[str, str]:
         out = {k: v for k, v in self.values.items() if v}
         if self.tags:
             out["tags"] = ",".join(self.tags)
+        if self.tabs:
+            out["tabs"] = ",".join(self.tabs)
         out.update({k: v for k, v in extra.items() if v})
         return out
 
@@ -122,6 +130,7 @@ def _context(
         "roles": [(r, ROLE_LABELS[r]) for r in ROLES],
         "attachment_types": [(k, ATTACHMENT_LABELS.get(k, k)) for k in ATTACHMENT_TYPES],
         "flag_fields": FLAG_FIELDS,
+        "tab_fields": [(t.value, TAB_LABELS[t], TAB_HINTS[t]) for t in InboxTab],
         "tag_options": SearchService.tag_options(db),
     }
 

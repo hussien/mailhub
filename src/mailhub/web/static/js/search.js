@@ -3,8 +3,18 @@
 (() => {
   const filters = () => document.getElementById("search-filters");
 
+  // A search from the inbox keeps its tabs (To me, Ads, Meetings): the top-bar form sends the
+  // tabs that are on in the message list. On the search page the filter form has its own.
+  const syncTabs = () => {
+    const field = document.querySelector(".topbar-search [data-search-tabs]");
+    const list = document.getElementById("message-list");
+    if (!field) return;
+    field.value = (list && list.dataset.tabs) || "";
+    field.disabled = !field.value;
+  };
   document.addEventListener("submit", (e) => {
     const top = e.target instanceof HTMLFormElement && e.target.matches(".topbar-search");
+    if (top) syncTabs(); // the tabs on right now, even if the list was just swapped
     const form = filters();
     if (!top || !form) return; // elsewhere the top bar simply opens /ui/search?q=...
     e.preventDefault();
@@ -20,6 +30,9 @@
       .forEach((r) => r.setAttribute("aria-selected", "false"));
     open.closest(".msg-row").setAttribute("aria-selected", "true");
   });
+
+  document.addEventListener("DOMContentLoaded", syncTabs);
+  document.addEventListener("htmx:afterSettle", syncTabs);
 
   // Keep the top-bar box showing the query being displayed.
   document.addEventListener("htmx:afterSettle", () => {
