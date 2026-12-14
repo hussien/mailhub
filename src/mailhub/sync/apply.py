@@ -68,8 +68,9 @@ def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) ->
     by_remote = {m.remote_id: m for m in rows}
     stale_by_msgid: dict[str, list[Message]] = {}
     for m in rows:
-        # Rows moved here locally ("pending:") wait for the server copy and take it over by
-        # Message-ID, also from providers without generations (Gmail, Graph).
+        # Rows moved here locally ("pending:") wait for the server copy, which may come with a
+        # new remote id (IMAP UID, Graph message id): matched by Message-ID, so the row and its
+        # tags survive the move. With a generation, rows of older generations match too.
         if m.remote_id.startswith(PENDING_PREFIX) or (
             gen is not None and not m.remote_id.startswith(gen)
         ):

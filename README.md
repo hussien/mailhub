@@ -37,14 +37,28 @@ Works on Linux, macOS and Windows.
      https://myaccount.google.com/apppasswords and add the account with the "Gmail (IMAP, app
      password)" preset.
    - **Outlook.com and Microsoft 365 (work/university) accounts** use **Sign in with
-     Microsoft** (OAuth) in the Microsoft 365 / Outlook section of the Accounts page. One-time
-     setup: register mailhub in Microsoft Entra (https://entra.microsoft.com → App
-     registrations → New registration; name `mailhub`; account types "Accounts in any
-     organizational directory and personal Microsoft accounts"; redirect URI platform
-     "Public client/native (mobile & desktop)" with exactly
-     `http://localhost/auth/microsoft/callback`), then paste its Application (client) ID on the
-     Accounts page (or set `MAILHUB_MS_CLIENT_ID`). No client secret is needed. If your
-     organization requires admin approval, mailhub shows the message to send to IT.
+     Microsoft** (OAuth) in the Microsoft 365 / Outlook section of the Accounts page. Pick the
+     connection first:
+     - **Microsoft Graph (recommended, the default):** mail syncs over the Microsoft Graph API
+       (faster change tracking, every Outlook folder, sending through Outlook itself) and the
+       same sign-in serves the Outlook calendar.
+     - **IMAP/SMTP:** mail over IMAP and SMTP with OAuth (XOAUTH2), for organizations that
+       allow those protocols but not the Graph permissions.
+
+     Signing an existing account in again keeps its connection. One-time setup: register
+     mailhub in Microsoft Entra (https://entra.microsoft.com → App registrations → New
+     registration; name `mailhub`; account types "Accounts in any organizational directory and
+     personal Microsoft accounts"; redirect URI platform "Public client/native (mobile &
+     desktop)" with exactly `http://localhost/auth/microsoft/callback`), then paste its
+     Application (client) ID on the Accounts page (or set `MAILHUB_MS_CLIENT_ID`). No client
+     secret is needed. Under API permissions → Microsoft Graph → Delegated permissions add, for
+     the Graph connection, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`, `User.Read`
+     and `offline_access`; for IMAP/SMTP, `IMAP.AccessAsUser.All`, `SMTP.Send` and
+     `offline_access` (personal accounts consent at sign-in; listing them lets an
+     administrator approve them all at once). If your organization requires admin approval,
+     mailhub shows the message to send to IT. Some tenants (many universities) do not let you
+     register apps or consent to mail permissions at all: register the app in a free personal
+     Entra tenant instead, or add the mailbox as an Outlook on the web window (below).
    - **Other IMAP providers:** use the host names and ports your provider publishes
      (usually IMAP 993 and SMTP 465 or 587 with SSL/STARTTLS).
 

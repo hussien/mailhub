@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI
@@ -59,8 +60,22 @@ def live_app_options() -> dict[str, Any]:
 
 
 @pytest.fixture
-def live_app(tmp_path: Path, live_app_options: dict[str, Any]) -> Iterator[LiveApp]:
-    with run_live_app(tmp_path, **live_app_options) as live:
+def live_app_http_transport() -> httpx.AsyncBaseTransport | None:
+    """Override in a test module to route the app's REST calls (Gmail API, Microsoft Graph)
+    to in-process fakes, e.g. ``HostRouter(...).transport``. None: no API fakes."""
+    return None
+
+
+@pytest.fixture
+def live_app(
+    tmp_path: Path,
+    live_app_options: dict[str, Any],
+    live_app_http_transport: httpx.AsyncBaseTransport | None,
+) -> Iterator[LiveApp]:
+    options = dict(live_app_options)
+    if live_app_http_transport is not None:
+        options.setdefault("http_transport", live_app_http_transport)
+    with run_live_app(tmp_path, **options) as live:
         yield live
 
 

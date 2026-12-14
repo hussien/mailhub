@@ -65,6 +65,7 @@
     <h2 class="account-name">{{ a.display_name }}</h2>
     <span class="account-email">{{ a.email }}</span>
     {% if a.kind == 'gmail' %}<span class="web-marker" data-kind="gmail" title="Gmail through Google sign-in">Gmail</span>{% endif %}
+    {% if a.kind == 'graph' %}<span class="kind-marker" data-kind="graph">Microsoft Graph</span>{% endif %}
   </header>
   {% include "accounts/status.html" %}
   {% if message %}<p class="banner ok" role="status">{{ message }}</p>{% endif %}
@@ -95,7 +96,7 @@
     {% if a.kind == 'gmail' %}
     <a class="button{% if a.state == 'needs_reauth' %} primary{% endif %}" data-google-reauth
        href="/auth/google/start?account_id={{ a.id }}">Sign in with Google again</a>
-    {% elif a.auth == 'xoauth2' %}
+    {% elif a.auth == 'xoauth2' or a.kind == 'graph' %}
     <a class="button{% if a.state == 'needs_reauth' %} primary{% endif %}" data-ms-reauth
        href="/auth/microsoft/start?account_id={{ a.id }}">Sign in with Microsoft again</a>
     {% else %}

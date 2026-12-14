@@ -130,6 +130,8 @@ def test_t_acc_01_ms_sign_in_with_microsoft_in_the_browser(
         section.locator("input[name=client_id]").fill(CID)
         section.get_by_role("button", name="Save").click()
         page.locator("#microsoft [data-ms-signin]").wait_for()
+        # Sprint 5: Graph is the default connection; this journey covers IMAP/SMTP.
+        section.locator("[data-ms-connection=imap]").check()
         page.locator("#microsoft [data-ms-signin]").click()
 
         page.wait_for_url(f"{ms_app.base_url}/ui/accounts?ms_added=*")

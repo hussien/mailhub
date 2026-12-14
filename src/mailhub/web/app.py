@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -29,6 +29,7 @@ from mailhub.domain.errors import (
     ValidationError,
 )
 from mailhub.domain.microsoft import OFFICE365, MicrosoftServers
+from mailhub.domain.oauth import BearerTokens
 from mailhub.domain.send_safety import ConfirmationRequired, SendingDisabled, SendNotAuthorized
 from mailhub.events import EventBus
 from mailhub.providers.base import MailProvider
@@ -37,7 +38,6 @@ from mailhub.providers.google.wiring import sync_transport
 from mailhub.providers.imap_smtp.adapter import (
     Credential,
     ImapSmtpProvider,
-    TokenSource,
     check_connection,
 )
 from mailhub.providers.imap_smtp.config import ImapSmtpConfig
@@ -87,7 +87,9 @@ class Identity(Protocol):
         username: str,
         cache: str,
         persist: Callable[[str], None] | None = None,
-    ) -> TokenSource: ...
+        *,
+        scopes: Sequence[str] = ...,
+    ) -> BearerTokens: ...
 
 
 @dataclass
@@ -188,7 +190,7 @@ def create_app(
 
     # Gmail API and Microsoft Graph accounts (Sprint 5); ``http_transport`` routes their HTTP
     # calls to a fake in tests.
-    api = ApiProviders(store, http_transport)
+    api = ApiProviders(store, http_transport, microsoft=identity)
 
     def make_provider(account: Account, secret: str) -> MailProvider:
         if account.kind in (AccountKind.GMAIL, AccountKind.GRAPH):
