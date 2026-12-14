@@ -34,6 +34,8 @@ def add_api_account(
     kind: AccountKind,
     email: str,
     name: str = "",
+    *,
+    state: AccountState = AccountState.IDLE,
 ) -> int:
     ref = new_secret_ref()
     secrets.set(ref, '{"refresh_token": "fake"}')
@@ -45,7 +47,7 @@ def add_api_account(
             color="#7c3aed",
             config={},
             secret_ref=ref,
-            state=AccountState.IDLE,
+            state=state,
             created_at=BASE_TIME,
         )
         s.add(a)

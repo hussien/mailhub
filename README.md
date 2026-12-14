@@ -167,10 +167,22 @@ your computer's time zone (`MAILHUB_TZ=America/Toronto` overrides it).
   reads this month's and next month's events (about every 15 minutes, or *Refresh*). They are
   read-only. *New event* for such an account opens Outlook's own new-event form, filled in;
   you click Save there.
-- **Calendar links**: *Add a calendar from a link* takes any iCal link: for Gmail, Google
-  Calendar › Settings › your calendar › "Secret address in iCal format"; for Outlook,
-  Settings › Calendar › Shared calendars › Publish a calendar (ICS). Read-only; the link is
-  kept in your keychain. *New event* for a Gmail account opens Google Calendar's filled-in page.
+- **Google and Microsoft calendars**: a Gmail account signed in with Google, or a Microsoft
+  account signed in through Microsoft Graph, brings its calendars straight from the Google
+  Calendar API or Graph; no link needed. The main calendar is shown; the account's other
+  calendars are listed in the sidebar and can be ticked on. Events are read from 60 days back
+  to a year ahead, again when the calendar is opened after 30 minutes and on *Refresh* (Google
+  sends only what changed). *New event* can save into any calendar you may edit; editing and
+  deleting work too (for a repeating event, only that occurrence changes). If the event was
+  changed elsewhere meanwhile, MailHub says so, shows the latest version and does not
+  overwrite it. A calendar that needs a new sign-in says so in the sidebar.
+- **Calendar links**: *Add a calendar from a link* takes any iCal link: only needed for
+  accounts that are not signed in with Google or Microsoft. For Gmail, Google Calendar ›
+  Settings › your calendar › "Secret address in iCal format"; for Outlook, Settings ›
+  Calendar › Shared calendars › Publish a calendar (ICS). Read-only; the link is kept in your
+  keychain. *New event* for such a Gmail account opens Google Calendar's filled-in page. Once
+  the account's calendars come through the Google API, its link is hidden (so events are not
+  shown twice) and marked "Now read directly from Google" with a one-click remove.
 
 ## Sending safeguards and the activity log
 

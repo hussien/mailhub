@@ -10,10 +10,12 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI
@@ -51,11 +53,30 @@ def greenmail() -> Iterator[GreenMail]:
 
 @pytest.fixture
 def live_app(tmp_path: Path) -> Iterator[LiveApp]:
+    with run_live_app(tmp_path) as live:
+        yield live
+
+
+@contextmanager
+def run_live_app(
+    tmp_path: Path,
+    *,
+    http_transport: httpx.AsyncBaseTransport | None = None,
+    setup: Callable[[FastAPI], None] | None = None,
+) -> Iterator[LiveApp]:
+    """The app in a background server. ``http_transport`` routes its API calls (Google,
+    Graph) to in-process fakes; ``setup`` runs on the app before the server starts. A test
+    module overrides ``live_app`` with this to use them."""
     port = _free_port()
     settings = Settings(data_dir=tmp_path / "data", port=port)
     app = create_app(
-        settings, secret_store=EncryptedFileSecretStore(tmp_path / "secrets"), session_token=TOKEN
+        settings,
+        secret_store=EncryptedFileSecretStore(tmp_path / "secrets"),
+        session_token=TOKEN,
+        http_transport=http_transport,
     )
+    if setup is not None:
+        setup(app)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
