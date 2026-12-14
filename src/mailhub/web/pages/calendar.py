@@ -1,6 +1,7 @@
 """The unified calendar (CAL-1..6): month, week, day and agenda views of every account's events,
-MailHub's own calendar (add, change, delete), iCal links, and new events for accounts MailHub
-can only read (their own new-event form, filled in).
+MailHub's own calendar (add, change, delete), Google and Microsoft calendars read and written
+through their APIs (Sprint 5), iCal links, and new events for accounts MailHub can only read
+(their own new-event form, filled in).
 
 Times are shown in the calendar's time zone (the computer's own, ``Settings.tz``); all-day
 events keep their dates.
@@ -8,6 +9,7 @@ events keep their dates.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
@@ -19,7 +21,14 @@ from fastapi.responses import HTMLResponse, Response
 from sqlalchemy import select
 
 from mailhub.domain.calendar import REPEATS, EventInput, event_input
-from mailhub.domain.errors import ValidationError
+from mailhub.domain.errors import (
+    AuthExpired,
+    Conflict,
+    ProviderUnavailable,
+    RateLimited,
+    Rejected,
+    ValidationError,
+)
 from mailhub.domain.scope import AccountScope
 from mailhub.services.calendar import CalendarService, EventView, Shown
 from mailhub.storage.models import Account
@@ -34,6 +43,8 @@ AGENDA_DAYS = 30
 HOUR_PX = 48  # height of one hour in the week and day views
 MONTH_MAX = 4  # events shown in a month cell before "+N more"
 CHANGED = "calendar-changed"
+# What a save in a Google or Microsoft calendar can fail with, shown in the event dialog.
+WRITE_ERRORS = (ValidationError, Conflict, AuthExpired, RateLimited, ProviderUnavailable, Rejected)
 
 
 def _svc(request: Request) -> CalendarService:
@@ -254,7 +265,7 @@ async def calendar_page(
     date_: Annotated[str | None, Query(alias="date", max_length=10)] = None,
 ) -> HTMLResponse:
     svc = _svc(request)
-    await svc.refresh_feeds(stale_only=True)
+    await asyncio.gather(svc.refresh_feeds(stale_only=True), svc.refresh_api(stale_only=True))
     return render(request, "calendar/page.html", _view_context(request, view, date_))
 
 
@@ -273,17 +284,22 @@ def calendar_sidebar(request: Request) -> HTMLResponse:
     with request.app.state.mh.sessions() as s:
         rows = s.scalars(select(Account).order_by(Account.id)).all()
         accounts = [(a.id, a.display_name or a.email) for a in rows]
+    scope = _scope(request)
     return render(
         request,
         "calendar/_sidebar.html",
-        {"calendars": svc.calendars(_scope(request)), "accounts": accounts},
+        {
+            "calendars": svc.calendars(scope),
+            "accounts": accounts,
+            "api_problems": svc.api_problems(scope),
+        },
     )
 
 
 @router.post("/ui/calendar/calendars/{calendar_id}/shown", response_class=HTMLResponse)
 async def set_shown(calendar_id: int, request: Request) -> Response:
     form = await _form(request)
-    _svc(request).set_shown(calendar_id, _one(form, "shown") == "1")
+    await _svc(request).show(calendar_id, _one(form, "shown") == "1")
     return _changed(Response(status_code=204))
 
 
@@ -309,10 +325,15 @@ async def add_feed(request: Request) -> HTMLResponse:
 @router.post("/ui/calendar/refresh", response_class=HTMLResponse)
 async def refresh(request: Request) -> HTMLResponse:
     mh = request.app.state.mh
-    count = await _svc(request).refresh_feeds()
+    svc = _svc(request)
+    count, api = await asyncio.gather(svc.refresh_feeds(), svc.refresh_api())
     window = mh.web_mail.request_refresh(None) if mh.web.list() else False
     return _changed(
-        render(request, "calendar/_refresh_status.html", {"feeds": count, "window": window})
+        render(
+            request,
+            "calendar/_refresh_status.html",
+            {"feeds": count, "api": api, "window": window},
+        )
     )
 
 
@@ -364,9 +385,16 @@ def _local_inputs(ev: EventView | None, start: str, all_day: bool, tz: tzinfo) -
 
 
 def _form_ctx(
-    request: Request, values: dict[str, object], *, event_id: int | None, error: str | None
+    request: Request,
+    values: dict[str, object],
+    *,
+    event_id: int | None,
+    error: str | None,
+    event: EventView | None = None,
 ) -> dict[str, object]:
     targets = _svc(request).add_targets()
+    if event_id is not None and event is None:
+        event = _svc(request).event(_scope(request), event_id)
     return {
         "v": values,
         "event_id": event_id,
@@ -374,6 +402,10 @@ def _form_ctx(
         "target": values.get("target") or (targets[0].value if targets else ""),
         "repeats": list(REPEATS),
         "error": error,
+        # Events of Google and Microsoft calendars are changed one occurrence at a time.
+        "repeat_editable": event is None or not event.remote,
+        "series": event is not None and event.series,
+        "provider": event.provider if event is not None else "",
     }
 
 
@@ -429,10 +461,10 @@ async def create_event(request: Request) -> Response:
         values, ev = _read_form(form, svc.tz)
         target = str(values["target"])
         if target.startswith("cal:") and target[4:].isdigit():
-            svc.add(int(target[4:]), ev)
+            await svc.add_event(int(target[4:]), ev)
             return _changed(render(request, "calendar/_saved.html", {"summary": ev.summary}))
         url, account_id = svc.form_url(target, ev)
-    except ValidationError as exc:
+    except WRITE_ERRORS as exc:
         if not values:
             values = _local_inputs(
                 None, _one(form, "start_date"), _one(form, "all_day") == "1", svc.tz
@@ -484,7 +516,9 @@ def edit_event(event_id: int, request: Request) -> HTMLResponse:
         raise ValidationError("This calendar can only be read from MailHub.")
     values = _local_inputs(ev, "", ev.all_day, svc.tz)
     return render(
-        request, "calendar/_form.html", _form_ctx(request, values, event_id=event_id, error=None)
+        request,
+        "calendar/_form.html",
+        _form_ctx(request, values, event_id=event_id, error=None, event=ev),
     )
 
 
@@ -495,8 +529,19 @@ async def update_event(event_id: int, request: Request) -> Response:
     svc.event(_scope(request), event_id)  # NotFound outside the scope
     try:
         values, ev = _read_form(form, svc.tz)
-        svc.update(event_id, ev)
-    except ValidationError as exc:
+        await svc.update_event(event_id, ev)
+    except Conflict as exc:
+        # Changed elsewhere: the form shows the latest version (just read) to change again.
+        latest = svc.event(_scope(request), event_id)
+        values = _local_inputs(latest, "", latest.all_day, svc.tz)
+        return _changed(
+            render(
+                request,
+                "calendar/_form.html",
+                _form_ctx(request, values, event_id=event_id, error=str(exc), event=latest),
+            )
+        )
+    except WRITE_ERRORS as exc:
         values = {
             k: _one(form, k)
             for k in (
@@ -520,10 +565,17 @@ async def update_event(event_id: int, request: Request) -> Response:
 
 
 @router.post("/ui/calendar/events/{event_id}/delete", response_class=HTMLResponse)
-def delete_event(event_id: int, request: Request) -> Response:
+async def delete_event(event_id: int, request: Request) -> Response:
     svc = _svc(request)
     ev = svc.event(_scope(request), event_id)
-    svc.delete(event_id)
+    if not ev.writable:
+        raise ValidationError("This calendar can only be read from MailHub.")
+    try:
+        await svc.delete_event(event_id)
+    except WRITE_ERRORS as exc:
+        latest = svc.event(_scope(request), event_id)
+        ctx = {"e": latest, "when": _when(latest, svc.tz), "open_url": None, "error": str(exc)}
+        return _changed(render(request, "calendar/_event.html", ctx))
     return _changed(
         render(request, "calendar/_saved.html", {"summary": ev.summary, "deleted": True})
     )

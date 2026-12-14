@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from sqlalchemy import delete, func, select
@@ -38,6 +39,11 @@ from mailhub.sync.engine import SyncEngine
 # Tests a configuration with its stored secret (a password, or an OAuth token cache).
 # Returns a warning code when the account works only in part (e.g. "smtp_disabled").
 ConnectionTester = Callable[[ImapSmtpConfig, str], Awaitable[str | None]]
+# Tests an API account (Gmail API, Microsoft Graph): its kind, its connection settings (JSON)
+# and its stored secret (an OAuth token store). Raises a MailhubError when it does not work.
+ApiTester = Callable[[AccountKind, dict[str, Any], str], Awaitable[str | None]]
+API_KINDS = (AccountKind.GMAIL, AccountKind.GRAPH)
+_KIND_LABEL = {AccountKind.GMAIL: "Google sign-in", AccountKind.GRAPH: "Microsoft Graph"}
 
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 MAX_NAME = 200
@@ -203,6 +209,8 @@ class AccountService:
         self.desktop_attached = False
         self.web_loopback_http = False  # tests: a loopback http site counts as Outlook
         self.activity: ActivityLog | None = None  # set by the app
+        # Sprint 5: tests API accounts before they are stored (set by the app; None: no test).
+        self.api_tester: ApiTester | None = None
 
     def _log(self, action: str, account_id: int | None, detail: str = "", name: str = "") -> None:
         if self.activity is not None:
@@ -286,6 +294,100 @@ class AccountService:
         how = "Microsoft sign-in" if config.auth == "xoauth2" else "IMAP/SMTP"
         self._log("account_added", account_id, f"account {config.email} ({how})")
         return AddResult(account_id, warning)
+
+    # -- API accounts (Gmail API, Microsoft Graph), Sprint 5 ----------------------------------
+
+    async def add_api_account(
+        self,
+        kind: AccountKind,
+        email: str,
+        config: dict[str, Any],
+        secret: str,
+        *,
+        display_name: str = "",
+        color: str | None = None,
+        start_sync: bool = True,
+    ) -> AddResult:
+        """Add a Gmail API or Graph account. ``config`` holds connection settings only (no
+        tokens); ``secret`` is the serialized token store, kept in the SecretStore only
+        (T-ACC-01). Tested first when an API tester is set; on failure nothing is stored."""
+        if kind not in API_KINDS:
+            raise ValidationError(f"not an API account kind: {kind}")
+        warning = await self.api_tester(kind, config, secret) if self.api_tester else None
+        ref = new_secret_ref()
+        self._secrets.set(ref, secret)
+        try:
+            with self._sessions() as s, s.begin():
+                a = Account(
+                    kind=kind,
+                    email=email,
+                    display_name=display_name or email,
+                    color=color or self._next_color(s),
+                    config=dict(config),
+                    secret_ref=ref,
+                    state=AccountState.SYNCING,
+                    created_at=self._clock.now(),
+                )
+                s.add(a)
+                s.flush()
+                account_id = a.id
+        except IntegrityError as exc:
+            self._secrets.delete(ref)
+            raise ValidationError(f"{email} is already added") from exc
+        except BaseException:
+            self._secrets.delete(ref)
+            raise
+        if start_sync:
+            self._engine.start(account_id)
+        self._log("account_added", account_id, f"account {email} ({_KIND_LABEL[kind]})")
+        self._bus.publish("account.added", account_id=account_id, account_kind=kind.value)
+        return AddResult(account_id, warning)
+
+    async def replace_api_credentials(
+        self,
+        account_id: int,
+        secret: str,
+        config: dict[str, Any] | None = None,
+        *,
+        start_sync: bool = True,
+    ) -> str | None:
+        """Sign an API account in again: store the new token store (and settings, if given)
+        and resume from the saved cursors, without a full resync (T-ACC-05)."""
+        with self._sessions() as s:
+            a = self._mail(s, account_id)
+            kind, ref, current = a.kind, a.secret_ref, dict(a.config)
+        if kind not in API_KINDS:
+            raise ValidationError("this account does not use Google or Microsoft Graph sign-in")
+        new_config = dict(config) if config is not None else current
+        warning = await self.api_tester(kind, new_config, secret) if self.api_tester else None
+        await self._engine.stop(account_id)  # drop the provider that holds the old tokens
+        self._secrets.set(ref, secret)
+        with self._sessions() as s, s.begin():
+            a = self._get(s, account_id)
+            a.config = new_config
+            a.state, a.last_error, a.last_error_at = AccountState.SYNCING, None, None
+        if start_sync:
+            self._engine.start(account_id)
+        return warning
+
+    def find_account(self, kind: AccountKind, email: str) -> int | None:
+        """The account of this kind with this address (case-insensitive), if one exists."""
+        with self._sessions() as s:
+            found = s.scalar(
+                select(Account.id).where(
+                    Account.kind == kind, func.lower(Account.email) == email.lower()
+                )
+            )
+            return None if found is None else int(found)
+
+    def kind_of(self, account_id: int) -> AccountKind:
+        with self._sessions() as s:
+            return self._get(s, account_id).kind
+
+    def api_config_of(self, account_id: int) -> dict[str, Any]:
+        """Connection settings of an API account (no secrets)."""
+        with self._sessions() as s:
+            return dict(self._mail(s, account_id).config)
 
     def find_imap_account(self, email: str) -> int | None:
         """The IMAP account with this address (case-insensitive), if one exists."""
@@ -392,6 +494,10 @@ class AccountService:
         """Store new credentials and resume from the saved cursors (no full resync)."""
         with self._sessions() as s:
             a = self._mail(s, account_id)
+            if a.kind in API_KINDS:
+                raise ValidationError(
+                    "This account signs in with Google or Microsoft: use its Sign in again button."
+                )
             config = ImapSmtpConfig.from_json(dict(a.config))
             ref = a.secret_ref
         if config.auth != "password":

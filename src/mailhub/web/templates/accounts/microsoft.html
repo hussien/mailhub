@@ -16,8 +16,22 @@
   {% endif %}
 
   {% if ms.configured %}
-  <p><a class="button primary" href="/auth/microsoft/start" data-ms-signin>Sign in with Microsoft</a>
-    <span class="help">Adds the account, or signs an existing one in again.</span></p>
+  {# A link, not a GET form: the page's CSP (form-action 'self') would block the redirect to
+     Microsoft after a form submission. Alpine keeps the link's connection in step. #}
+  <div class="ms-start" x-data="{ connection: {{ ms_default_connection | tojson | forceescape }} }">
+    <fieldset class="ms-connection">
+      <legend>Connection</legend>
+      <label class="check"><input type="radio" name="connection" value="graph" data-ms-connection="graph"
+             x-model="connection" {% if ms_default_connection == 'graph' %}checked{% endif %}> Microsoft Graph (recommended)</label>
+      <span class="help">Faster changes, all your Outlook folders, and your Outlook calendar.</span>
+      <label class="check"><input type="radio" name="connection" value="imap" data-ms-connection="imap"
+             x-model="connection" {% if ms_default_connection == 'imap' %}checked{% endif %}> IMAP/SMTP</label>
+      <span class="help">For mailboxes where your organization allows IMAP and SMTP sign-in but not the Graph permissions.</span>
+    </fieldset>
+    <p><a class="button primary" data-ms-signin href="/auth/microsoft/start?connection={{ ms_default_connection }}"
+          :href="'/auth/microsoft/start?connection=' + encodeURIComponent(connection)">Sign in with Microsoft</a>
+      <span class="help">Adds the account, or signs an existing one in again (it keeps its connection).</span></p>
+  </div>
   {% endif %}
 
   <form class="ms-settings" hx-post="/ui/accounts/microsoft" hx-target="#microsoft" hx-swap="outerHTML">
@@ -47,10 +61,13 @@
       <li>Supported account types: <strong>Accounts in any organizational directory and personal Microsoft accounts</strong>.</li>
       <li>Redirect URI: platform <strong>Public client/native (mobile &amp; desktop)</strong>, URI exactly <code data-redirect-uri>{{ ms_registered_uri }}</code>. Click Register.</li>
       <li>Copy the <strong>Application (client) ID</strong> from the Overview page into the field above and click Save.</li>
-      <li>Optional: under API permissions → Add a permission → Microsoft Graph → Delegated permissions, add
-        {% for p in ms_permissions %}<code>{{ p }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.
-        Your organization's administrators can then approve them all at once.</li>
+      <li>Under API permissions → Add a permission → Microsoft Graph → Delegated permissions, add
+        <span data-ms-permissions="graph">for <strong>Microsoft Graph (recommended)</strong>:
+        {% for p in ms_graph_permissions %}<code>{{ p }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</span>;
+        <span data-ms-permissions="imap">for <strong>IMAP/SMTP</strong>:
+        {% for p in ms_permissions %}<code>{{ p }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</span>.
+        (Optional for personal accounts, which consent at sign-in; your organization's administrators can then approve them all at once.)</li>
     </ol>
-    <p class="help">Some organizations (many universities) let only approved apps read mail. If so, mailhub shows a message to send to your IT help desk.</p>
+    <p class="help">Some organizations (many universities) do not let you register apps, or let only approved apps read mail. If so, mailhub shows a message to send to your IT help desk; meanwhile add the account as an Outlook web window ("Add Outlook on the web account" below).</p>
   </details>
 </section>

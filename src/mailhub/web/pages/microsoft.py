@@ -17,6 +17,8 @@ from mailhub.config import LOOPBACK_HOST
 from mailhub.domain.errors import MailhubError, ValidationError
 from mailhub.domain.microsoft import (
     CALLBACK_PATH,
+    CONNECTION_GRAPH,
+    GRAPH_PERMISSIONS,
     PERMISSIONS,
     REGISTERED_REDIRECT_URI,
     SMTP_DISABLED,
@@ -58,14 +60,20 @@ def section_context(
         "ms_form": form or {},
         "ms_registered_uri": REGISTERED_REDIRECT_URI,
         "ms_permissions": PERMISSIONS,
+        "ms_graph_permissions": GRAPH_PERMISSIONS,
+        "ms_default_connection": CONNECTION_GRAPH,
     }
 
 
 @router.get("/auth/microsoft/start")
-async def start(request: Request, account_id: int | None = None) -> Response:
+async def start(
+    request: Request, account_id: int | None = None, connection: str | None = None
+) -> Response:
+    """``connection``: "graph" (default) or "imap" for a new account; an existing account
+    (``account_id``) keeps its own kind."""
     ms = _ms(request)
     try:
-        url = await ms.start(account_id)
+        url = await ms.start(account_id, connection)
     except MicrosoftSignInError as exc:
         return RedirectResponse(_app_url(request, {"ms_problem": ms.stash_problem(exc.problem)}))
     return RedirectResponse(url, status_code=303)

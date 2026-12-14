@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Google sign-in · MailHub</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% if refresh %}<meta http-equiv="refresh" content="0;url={{ back_url }}">{% endif %}
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; max-width: 36rem; margin: 15vh auto; padding: 0 1rem; color: #1f2328; }
+    h1 { font-size: 1.3rem; }
+    a { color: #0b57d0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>{{ title }}</h1>
+    {% if message %}<p data-error>{{ message }}</p>{% endif %}
+    <p><a href="{{ back_url }}" data-continue>{% if refresh %}Continue to mailhub{% else %}Back to mailhub{% endif %}</a></p>
+  </main>
+</body>
+</html>

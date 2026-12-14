@@ -93,7 +93,10 @@ class Env:
         )
 
     async def start(self, account_id: int | None = None) -> str:
-        url = "/auth/microsoft/start" + (f"?account_id={account_id}" if account_id else "")
+        # Sprint 5: new sign-ins default to Microsoft Graph; these tests cover IMAP/SMTP.
+        url = "/auth/microsoft/start" + (
+            f"?account_id={account_id}" if account_id else "?connection=imap"
+        )
         r = await self.browser.get(url)
         assert r.status_code == 303, r.text
         loc = r.headers["location"]

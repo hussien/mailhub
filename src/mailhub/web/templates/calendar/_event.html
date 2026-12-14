@@ -5,13 +5,14 @@
   </header>
   <p class="ev-when-long">{{ when }}{% if e.repeat %} · repeats {{ e.repeat }}{% endif %}</p>
   {% if e.location %}<p class="ev-where">{{ e.location }}</p>{% endif %}
-  <p class="muted small">{{ e.calendar_name }}{% if not e.writable %} · read-only{% endif %}{% if e.organizer %} · organizer {{ e.organizer }}{% endif %}</p>
+  <p class="muted small">{{ e.calendar_name }}{% if e.remote %} · {{ e.provider }} calendar{% endif %}{% if not e.writable %} · read-only{% endif %}{% if e.organizer %} · organizer {{ e.organizer }}{% endif %}</p>
   {% if e.description %}<pre class="ev-notes">{{ e.description }}</pre>{% endif %}
+  {% if error %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
   <div class="dialog-actions">
     {% if e.writable %}
     <button type="button" hx-get="/ui/calendar/events/{{ e.id }}/edit" hx-target="#cal-dialog-body">Edit</button>
     <button type="button" class="danger" hx-post="/ui/calendar/events/{{ e.id }}/delete" hx-target="#cal-dialog-body"
-            hx-confirm="Delete “{{ e.summary }}”{% if e.repeat %} and all its repeats{% endif %}?">Delete</button>
+            hx-confirm="Delete “{{ e.summary }}”{% if e.repeat %} and all its repeats{% elif e.series %} (this occurrence only){% endif %}?">Delete</button>
     {% elif open_url %}
     <a class="button" href="{{ open_url }}">Open Outlook to change it</a>
     {% else %}

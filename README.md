@@ -32,17 +32,33 @@ Works on Linux, macOS and Windows.
 4. **Add your first account:** the inbox shows **Add an account** (or go to
    `http://127.0.0.1:8765/ui/accounts`). Pick a preset or Custom, enter the address and password,
    and press Add. The connection is tested before anything is saved.
-   - **Gmail:** turn on 2-Step Verification, create an app password at
-     https://myaccount.google.com/apppasswords and use it as the password.
+   - **Gmail:** use **Sign in with Google** (see [Gmail (Google sign-in)](#gmail-google-sign-in)
+     below). The older way still works: turn on 2-Step Verification, create an app password at
+     https://myaccount.google.com/apppasswords and add the account with the "Gmail (IMAP, app
+     password)" preset.
    - **Outlook.com and Microsoft 365 (work/university) accounts** use **Sign in with
-     Microsoft** (OAuth) in the Microsoft 365 / Outlook section of the Accounts page. One-time
-     setup: register mailhub in Microsoft Entra (https://entra.microsoft.com → App
-     registrations → New registration; name `mailhub`; account types "Accounts in any
-     organizational directory and personal Microsoft accounts"; redirect URI platform
-     "Public client/native (mobile & desktop)" with exactly
-     `http://localhost/auth/microsoft/callback`), then paste its Application (client) ID on the
-     Accounts page (or set `MAILHUB_MS_CLIENT_ID`). No client secret is needed. If your
-     organization requires admin approval, mailhub shows the message to send to IT.
+     Microsoft** (OAuth) in the Microsoft 365 / Outlook section of the Accounts page. Pick the
+     connection first:
+     - **Microsoft Graph (recommended, the default):** mail syncs over the Microsoft Graph API
+       (faster change tracking, every Outlook folder, sending through Outlook itself) and the
+       same sign-in serves the Outlook calendar.
+     - **IMAP/SMTP:** mail over IMAP and SMTP with OAuth (XOAUTH2), for organizations that
+       allow those protocols but not the Graph permissions.
+
+     Signing an existing account in again keeps its connection. One-time setup: register
+     mailhub in Microsoft Entra (https://entra.microsoft.com → App registrations → New
+     registration; name `mailhub`; account types "Accounts in any organizational directory and
+     personal Microsoft accounts"; redirect URI platform "Public client/native (mobile &
+     desktop)" with exactly `http://localhost/auth/microsoft/callback`), then paste its
+     Application (client) ID on the Accounts page (or set `MAILHUB_MS_CLIENT_ID`). No client
+     secret is needed. Under API permissions → Microsoft Graph → Delegated permissions add, for
+     the Graph connection, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`, `User.Read`
+     and `offline_access`; for IMAP/SMTP, `IMAP.AccessAsUser.All`, `SMTP.Send` and
+     `offline_access` (personal accounts consent at sign-in; listing them lets an
+     administrator approve them all at once). If your organization requires admin approval,
+     mailhub shows the message to send to IT. Some tenants (many universities) do not let you
+     register apps or consent to mail permissions at all: register the app in a free personal
+     Entra tenant instead, or add the mailbox as an Outlook on the web window (below).
    - **Other IMAP providers:** use the host names and ports your provider publishes
      (usually IMAP 993 and SMTP 465 or 587 with SSL/STARTTLS).
 
@@ -55,6 +71,33 @@ Data lives in your user data folder (override with `MAILHUB_DATA_DIR`). Password
 go to the system keychain; without one they go to an encrypted file and the app shows a notice.
 
 To update later: `git pull && uv sync`, then start it again.
+
+## Gmail (Google sign-in)
+
+Gmail and Google Workspace accounts sign in with Google; mailhub then reads and sends mail
+through the Gmail API, and the same sign-in gives the Calendar access to your Google calendars.
+Google requires each app to have its own Google Cloud client, and mailhub ships none, so you
+create one once (free):
+
+1. Open https://console.cloud.google.com and create a project (any name).
+2. **APIs & Services → Library:** enable the **Gmail API** and the **Google Calendar API**.
+3. **Google Auth Platform → Branding:** app name `mailhub`, your address as support and
+   developer contact.
+4. **Audience:** pick **Personal** if it is offered. Otherwise pick **External** and add your
+   Google address under **Test users**. While the app is in testing, Google ends sign-ins after
+   7 days; mailhub then marks the account "Needs re-auth" and you click **Sign in with Google
+   again**.
+5. **Clients → Create client →** application type **Desktop app**. Copy the **Client ID** and
+   **Client secret**.
+6. In mailhub open **Accounts → Gmail (Google sign-in)**, paste both and click Save, then click
+   **Sign in with Google**. Google warns that the app is not verified (it is your own): continue
+   and tick every box on the consent screen.
+
+The Client ID is kept in mailhub's settings and the Client secret and your sign-in tokens in the
+system keychain (never in the database). `MAILHUB_GOOGLE_CLIENT_ID` and
+`MAILHUB_GOOGLE_CLIENT_SECRET` can provide defaults. Gmail's labels show as folders; Archive
+shows mail that is not in the Inbox (like Gmail's All Mail). "Delete forever" from Trash is
+refused by Gmail for mailhub's access level: Gmail empties Trash itself after 30 days.
 
 ## Desktop window and Outlook on the web accounts
 
@@ -167,10 +210,22 @@ your computer's time zone (`MAILHUB_TZ=America/Toronto` overrides it).
   reads this month's and next month's events (about every 15 minutes, or *Refresh*). They are
   read-only. *New event* for such an account opens Outlook's own new-event form, filled in;
   you click Save there.
-- **Calendar links**: *Add a calendar from a link* takes any iCal link: for Gmail, Google
-  Calendar › Settings › your calendar › "Secret address in iCal format"; for Outlook,
-  Settings › Calendar › Shared calendars › Publish a calendar (ICS). Read-only; the link is
-  kept in your keychain. *New event* for a Gmail account opens Google Calendar's filled-in page.
+- **Google and Microsoft calendars**: a Gmail account signed in with Google, or a Microsoft
+  account signed in through Microsoft Graph, brings its calendars straight from the Google
+  Calendar API or Graph; no link needed. The main calendar is shown; the account's other
+  calendars are listed in the sidebar and can be ticked on. Events are read from 60 days back
+  to a year ahead, again when the calendar is opened after 30 minutes and on *Refresh* (Google
+  sends only what changed). *New event* can save into any calendar you may edit; editing and
+  deleting work too (for a repeating event, only that occurrence changes). If the event was
+  changed elsewhere meanwhile, MailHub says so, shows the latest version and does not
+  overwrite it. A calendar that needs a new sign-in says so in the sidebar.
+- **Calendar links**: *Add a calendar from a link* takes any iCal link: only needed for
+  accounts that are not signed in with Google or Microsoft. For Gmail, Google Calendar ›
+  Settings › your calendar › "Secret address in iCal format"; for Outlook, Settings ›
+  Calendar › Shared calendars › Publish a calendar (ICS). Read-only; the link is kept in your
+  keychain. *New event* for such a Gmail account opens Google Calendar's filled-in page. Once
+  the account's calendars come through the Google API, its link is hidden (so events are not
+  shown twice) and marked "Now read directly from Google" with a one-click remove.
 
 ## Sending safeguards and the activity log
 

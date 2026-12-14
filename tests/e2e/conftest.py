@@ -10,10 +10,13 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI
@@ -50,12 +53,52 @@ def greenmail() -> Iterator[GreenMail]:
 
 
 @pytest.fixture
-def live_app(tmp_path: Path) -> Iterator[LiveApp]:
+def live_app_options() -> dict[str, Any]:
+    """Extra ``create_app`` keyword arguments; a test module overrides this fixture (e.g.
+    ``http_transport`` to route Gmail API calls to a fake)."""
+    return {}
+
+
+@pytest.fixture
+def live_app_http_transport() -> httpx.AsyncBaseTransport | None:
+    """Override in a test module to route the app's REST calls (Gmail API, Microsoft Graph)
+    to in-process fakes, e.g. ``HostRouter(...).transport``. None: no API fakes."""
+    return None
+
+
+@pytest.fixture
+def live_app(
+    tmp_path: Path,
+    live_app_options: dict[str, Any],
+    live_app_http_transport: httpx.AsyncBaseTransport | None,
+) -> Iterator[LiveApp]:
+    options = dict(live_app_options)
+    if live_app_http_transport is not None:
+        options.setdefault("http_transport", live_app_http_transport)
+    with run_live_app(tmp_path, **options) as live:
+        yield live
+
+
+@contextmanager
+def run_live_app(
+    tmp_path: Path,
+    *,
+    setup: Callable[[FastAPI], None] | None = None,
+    **options: Any,
+) -> Iterator[LiveApp]:
+    """The app in a background server. ``options`` go to ``create_app`` (e.g.
+    ``http_transport`` routes API calls to in-process fakes); ``setup`` runs on the app before
+    the server starts."""
     port = _free_port()
     settings = Settings(data_dir=tmp_path / "data", port=port)
     app = create_app(
-        settings, secret_store=EncryptedFileSecretStore(tmp_path / "secrets"), session_token=TOKEN
+        settings,
+        secret_store=EncryptedFileSecretStore(tmp_path / "secrets"),
+        session_token=TOKEN,
+        **options,
     )
+    if setup is not None:
+        setup(app)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import secrets
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Protocol
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -28,13 +29,15 @@ from mailhub.domain.errors import (
     ValidationError,
 )
 from mailhub.domain.microsoft import OFFICE365, MicrosoftServers
+from mailhub.domain.oauth import BearerTokens
 from mailhub.domain.send_safety import ConfirmationRequired, SendingDisabled, SendNotAuthorized
 from mailhub.events import EventBus
 from mailhub.providers.base import MailProvider
+from mailhub.providers.google.oauth import GoogleOAuth
+from mailhub.providers.google.wiring import sync_transport
 from mailhub.providers.imap_smtp.adapter import (
     Credential,
     ImapSmtpProvider,
-    TokenSource,
     check_connection,
 )
 from mailhub.providers.imap_smtp.config import ImapSmtpConfig
@@ -45,6 +48,7 @@ from mailhub.services.activity import ActivityLog
 from mailhub.services.attachments import AttachmentService, AutoPrefetch
 from mailhub.services.calendar import CalendarService, Fetch, fetch_feed
 from mailhub.services.chat_apps import ChatAppService
+from mailhub.services.google import GoogleOAuthLike, GoogleSignIn
 from mailhub.services.mail_actions import MailActions
 from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
 from mailhub.services.reader import ReaderService
@@ -52,7 +56,7 @@ from mailhub.services.send_safety import SendSafetyService
 from mailhub.services.web_accounts import WebAccountService
 from mailhub.services.web_mail import WebMailService
 from mailhub.storage.db import make_engine, make_sessionmaker, migrate
-from mailhub.storage.models import Account
+from mailhub.storage.models import Account, AccountKind
 from mailhub.sync.engine import SyncEngine
 from mailhub.sync.outbox import Outbox
 from mailhub.sync.worker import AccountWorker
@@ -66,6 +70,7 @@ from mailhub.web.api import search as search_api
 from mailhub.web.api import settings as settings_api
 from mailhub.web.api import tags as tags_api
 from mailhub.web.api import web_accounts as web_api
+from mailhub.web.providers import ApiProviders
 from mailhub.web.security import CSRF_COOKIE, SESSION_COOKIE, SecurityGuard, _eq
 from mailhub.web.templating import STATIC_DIR
 
@@ -82,7 +87,9 @@ class Identity(Protocol):
         username: str,
         cache: str,
         persist: Callable[[str], None] | None = None,
-    ) -> TokenSource: ...
+        *,
+        scopes: Sequence[str] = ...,
+    ) -> BearerTokens: ...
 
 
 @dataclass
@@ -107,6 +114,8 @@ class AppState:
     calendar: CalendarService
     chat: ChatAppService
     attachments: AttachmentService
+    api: ApiProviders
+    google: GoogleSignIn = field(init=False)  # Sprint 5: Sign in with Google (Gmail API)
 
 
 def _status_for(exc: MailhubError) -> tuple[int, str]:
@@ -143,6 +152,8 @@ def create_app(
     microsoft: Identity | None = None,
     microsoft_servers: MicrosoftServers = OFFICE365,
     calendar_fetch: Fetch | None = None,
+    http_transport: httpx.AsyncBaseTransport | None = None,
+    google_oauth: GoogleOAuthLike | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     settings.ensure_dirs()
@@ -177,7 +188,13 @@ def create_app(
             persist if ref is not None else None,
         )
 
+    # Gmail API and Microsoft Graph accounts (Sprint 5); ``http_transport`` routes their HTTP
+    # calls to a fake in tests.
+    api = ApiProviders(store, http_transport, microsoft=identity)
+
     def make_provider(account: Account, secret: str) -> MailProvider:
+        if account.kind in (AccountKind.GMAIL, AccountKind.GRAPH):
+            return api.provider(account, secret)
         config = ImapSmtpConfig.from_json(dict(account.config))
         return ImapSmtpProvider(config, credential(config, secret, account.secret_ref))
 
@@ -200,6 +217,7 @@ def create_app(
     activity = ActivityLog(sessions, the_clock, settings.activity_dir, bus=bus)
     accounts = AccountService(sessions, secret_store, sync, the_clock, bus, test_connection)
     holder["accounts"] = accounts
+    accounts.api_tester = api.check
     accounts.web_profiles = settings.web_profiles_dir
     accounts.web_loopback_http = settings.web_allow_loopback_http
     accounts.activity = activity
@@ -259,6 +277,7 @@ def create_app(
             tz=settings.tz,
             fetch=calendar_fetch or fetch_feed,
             allow_loopback_http=settings.web_allow_loopback_http,
+            remote=api.calendars,  # Google Calendar and Graph calendars (Sprint 5)
         ),
         chat=ChatAppService(
             sessions, the_clock, bus, allow_loopback_http=settings.web_allow_loopback_http
@@ -271,7 +290,26 @@ def create_app(
             cache_bytes=max(1, settings.attachment_cache_mb) * 1024 * 1024,
             store_body=body_store.store_body,
         ),
+        api=api,
     )
+    # Sign in with Google (Gmail API + Google Calendar). Token exchanges use the same injected
+    # transport as the API calls, so tests reach the fake Google; ``google_oauth`` replaces the
+    # client (the E2E test points its consent page at a local fake).
+    api.google_env_secret = settings.google_client_secret
+    api.clock = the_clock
+    state.google = GoogleSignIn(
+        sessions,
+        accounts,
+        google_oauth or GoogleOAuth(sync_transport(http_transport), clock=the_clock),
+        secret_store,
+        the_clock,
+        port=settings.port,
+        env_client_id=settings.google_client_id,
+        env_client_secret=settings.google_client_secret,
+    )
+
+    # A new Gmail or Graph account's calendars are listed when it is added (Sprint 5).
+    bus.subscribe(state.calendar.on_event)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

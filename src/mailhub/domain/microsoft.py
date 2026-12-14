@@ -1,5 +1,6 @@
-"""Microsoft 365 / Outlook.com sign-in (OAuth 2.0 for IMAP and SMTP): constants, settings
-validation, and the plain-language explanations of Microsoft's sign-in errors.
+"""Microsoft 365 / Outlook.com sign-in (OAuth 2.0 for Microsoft Graph, or for IMAP and SMTP):
+constants, settings validation, and the plain-language explanations of Microsoft's sign-in
+errors.
 
 Pure code: no MSAL, no network. The MSAL wrapper lives in ``providers/microsoft``.
 """
@@ -21,6 +22,42 @@ SCOPES = (
     "https://outlook.office.com/SMTP.Send",
 )
 PERMISSIONS = ("IMAP.AccessAsUser.All", "SMTP.Send", "offline_access")
+# Microsoft Graph (Sprint 5, the recommended connection): mail, sending, the calendar and the
+# signed-in user's profile. Again MSAL adds openid, profile and offline_access itself.
+GRAPH_RESOURCE = "https://graph.microsoft.com"
+GRAPH_SCOPES = tuple(
+    f"{GRAPH_RESOURCE}/{p}"
+    for p in ("Mail.ReadWrite", "Mail.Send", "Calendars.ReadWrite", "User.Read")
+)
+GRAPH_PERMISSIONS = (
+    "Mail.ReadWrite",
+    "Mail.Send",
+    "Calendars.ReadWrite",
+    "User.Read",
+    "offline_access",
+)
+
+# How a Microsoft account is connected: through Microsoft Graph (an AccountKind.GRAPH account)
+# or over IMAP/SMTP with XOAUTH2 (an AccountKind.IMAP account with auth="xoauth2").
+CONNECTION_GRAPH = "graph"
+CONNECTION_IMAP = "imap"
+CONNECTIONS = (CONNECTION_GRAPH, CONNECTION_IMAP)
+
+
+def scopes_for(connection: str) -> tuple[str, ...]:
+    return GRAPH_SCOPES if connection == CONNECTION_GRAPH else SCOPES
+
+
+def permissions_for(connection: str) -> tuple[str, ...]:
+    return GRAPH_PERMISSIONS if connection == CONNECTION_GRAPH else PERMISSIONS
+
+
+def normalize_connection(value: str | None) -> str:
+    """The connection a new sign-in uses: Graph unless IMAP/SMTP was picked."""
+    v = (value or "").strip().lower()
+    return CONNECTION_IMAP if v == CONNECTION_IMAP else CONNECTION_GRAPH
+
+
 AUTHORITY_HOST = "https://login.microsoftonline.com"
 DEFAULT_AUTHORITY = f"{AUTHORITY_HOST}/common"
 CALLBACK_PATH = "/auth/microsoft/callback"
@@ -172,8 +209,17 @@ class MicrosoftSignInError(ValidationError):
         self.problem = problem
 
 
-def it_request_text(client_id: str, app_name: str = APP_NAME) -> str:
-    perms = ", ".join(PERMISSIONS)
+def it_request_text(
+    client_id: str, app_name: str = APP_NAME, connection: str = CONNECTION_IMAP
+) -> str:
+    perms = ", ".join(permissions_for(connection))
+    if connection == CONNECTION_GRAPH:
+        return (
+            f'Please approve the mail app "{app_name}" for our Microsoft 365 tenant '
+            f"(admin consent). Application (client) ID: {client_id}. It is a desktop app that "
+            f"reads and sends my own mail and reads and updates my own calendar through "
+            f"Microsoft Graph. Delegated permissions it asks for: {perms}."
+        )
     return (
         f'Please approve the mail app "{app_name}" for our Microsoft 365 tenant '
         f"(admin consent). Application (client) ID: {client_id}. It is a desktop app that "
@@ -194,7 +240,12 @@ def _short(text: str, limit: int = 300) -> str | None:
 
 
 def explain_sign_in_error(
-    error: str, description: str = "", *, client_id: str = "", app_name: str = APP_NAME
+    error: str,
+    description: str = "",
+    *,
+    client_id: str = "",
+    app_name: str = APP_NAME,
+    connection: str = CONNECTION_IMAP,
 ) -> SignInProblem:
     """Turn Microsoft's ``error`` / ``error_description`` into guidance for the user."""
     err = (error or "").strip().lower()
@@ -225,7 +276,7 @@ def explain_sign_in_error(
             "Your Microsoft 365 organization lets only apps approved by its administrators "
             "read mail. Send the request below to your IT help desk. After they approve "
             f"{app_name}, sign in again.",
-            it_request_text(client_id or "(your client ID)", app_name),
+            it_request_text(client_id or "(your client ID)", app_name, connection),
         )
     if codes & {700016}:
         return problem(
@@ -259,7 +310,7 @@ def explain_sign_in_error(
             "Your account is not allowed to use this app.",
             "Your organization limits who may use this app. Ask your IT help desk to assign "
             "you to it.",
-            it_request_text(client_id or "(your client ID)", app_name),
+            it_request_text(client_id or "(your client ID)", app_name, connection),
         )
     if codes & {50020, 50194, 9002331, 50128, 90072}:
         return problem(
@@ -276,7 +327,7 @@ def explain_sign_in_error(
             "Your organization's sign-in policy blocked this app.",
             "A Conditional Access policy of your organization does not allow this sign-in "
             "(for example, it requires a managed device). Ask your IT help desk.",
-            it_request_text(client_id or "(your client ID)", app_name),
+            it_request_text(client_id or "(your client ID)", app_name, connection),
         )
     if err in ("invalid_grant", "interaction_required", "login_required") or codes & {
         50173,
@@ -301,7 +352,7 @@ def explain_sign_in_error(
             "Your organization's approval is needed.",
             "Microsoft asks for consent that only an administrator can give. Send the "
             "request below to your IT help desk.",
-            it_request_text(client_id or "(your client ID)", app_name),
+            it_request_text(client_id or "(your client ID)", app_name, connection),
         )
     if err == "access_denied":
         return problem(
@@ -323,7 +374,7 @@ SMTP_DISABLED = SignInProblem(
     "Sending is turned off for this mailbox.",
     "Your organization has turned off SMTP sign-in (SMTP AUTH), so mailhub can read your mail "
     "but cannot send from this account. Ask your IT help desk to enable 'Authenticated SMTP' "
-    "for your mailbox. Sending through Microsoft Graph instead is planned.",
+    "for your mailbox, or sign in again and choose Microsoft Graph, which sends without SMTP.",
     code="5.7.139",
 )
 
