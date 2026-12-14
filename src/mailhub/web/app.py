@@ -5,7 +5,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Protocol
 
@@ -32,6 +32,8 @@ from mailhub.domain.microsoft import OFFICE365, MicrosoftServers
 from mailhub.domain.send_safety import ConfirmationRequired, SendingDisabled, SendNotAuthorized
 from mailhub.events import EventBus
 from mailhub.providers.base import MailProvider
+from mailhub.providers.google.oauth import GoogleOAuth
+from mailhub.providers.google.wiring import sync_transport
 from mailhub.providers.imap_smtp.adapter import (
     Credential,
     ImapSmtpProvider,
@@ -46,6 +48,7 @@ from mailhub.services.activity import ActivityLog
 from mailhub.services.attachments import AttachmentService, AutoPrefetch
 from mailhub.services.calendar import CalendarService, Fetch, fetch_feed
 from mailhub.services.chat_apps import ChatAppService
+from mailhub.services.google import GoogleOAuthLike, GoogleSignIn
 from mailhub.services.mail_actions import MailActions
 from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
 from mailhub.services.reader import ReaderService
@@ -110,6 +113,7 @@ class AppState:
     chat: ChatAppService
     attachments: AttachmentService
     api: ApiProviders
+    google: GoogleSignIn = field(init=False)  # Sprint 5: Sign in with Google (Gmail API)
 
 
 def _status_for(exc: MailhubError) -> tuple[int, str]:
@@ -147,6 +151,7 @@ def create_app(
     microsoft_servers: MicrosoftServers = OFFICE365,
     calendar_fetch: Fetch | None = None,
     http_transport: httpx.AsyncBaseTransport | None = None,
+    google_oauth: GoogleOAuthLike | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     settings.ensure_dirs()
@@ -284,6 +289,21 @@ def create_app(
             store_body=body_store.store_body,
         ),
         api=api,
+    )
+    # Sign in with Google (Gmail API + Google Calendar). Token exchanges use the same injected
+    # transport as the API calls, so tests reach the fake Google; ``google_oauth`` replaces the
+    # client (the E2E test points its consent page at a local fake).
+    api.google_env_secret = settings.google_client_secret
+    api.clock = the_clock
+    state.google = GoogleSignIn(
+        sessions,
+        accounts,
+        google_oauth or GoogleOAuth(sync_transport(http_transport), clock=the_clock),
+        secret_store,
+        the_clock,
+        port=settings.port,
+        env_client_id=settings.google_client_id,
+        env_client_secret=settings.google_client_secret,
     )
 
     # A new Gmail or Graph account's calendars are listed when it is added (Sprint 5).

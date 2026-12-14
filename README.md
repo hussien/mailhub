@@ -32,8 +32,10 @@ Works on Linux, macOS and Windows.
 4. **Add your first account:** the inbox shows **Add an account** (or go to
    `http://127.0.0.1:8765/ui/accounts`). Pick a preset or Custom, enter the address and password,
    and press Add. The connection is tested before anything is saved.
-   - **Gmail:** turn on 2-Step Verification, create an app password at
-     https://myaccount.google.com/apppasswords and use it as the password.
+   - **Gmail:** use **Sign in with Google** (see [Gmail (Google sign-in)](#gmail-google-sign-in)
+     below). The older way still works: turn on 2-Step Verification, create an app password at
+     https://myaccount.google.com/apppasswords and add the account with the "Gmail (IMAP, app
+     password)" preset.
    - **Outlook.com and Microsoft 365 (work/university) accounts** use **Sign in with
      Microsoft** (OAuth) in the Microsoft 365 / Outlook section of the Accounts page. One-time
      setup: register mailhub in Microsoft Entra (https://entra.microsoft.com → App
@@ -55,6 +57,33 @@ Data lives in your user data folder (override with `MAILHUB_DATA_DIR`). Password
 go to the system keychain; without one they go to an encrypted file and the app shows a notice.
 
 To update later: `git pull && uv sync`, then start it again.
+
+## Gmail (Google sign-in)
+
+Gmail and Google Workspace accounts sign in with Google; mailhub then reads and sends mail
+through the Gmail API, and the same sign-in gives the Calendar access to your Google calendars.
+Google requires each app to have its own Google Cloud client, and mailhub ships none, so you
+create one once (free):
+
+1. Open https://console.cloud.google.com and create a project (any name).
+2. **APIs & Services → Library:** enable the **Gmail API** and the **Google Calendar API**.
+3. **Google Auth Platform → Branding:** app name `mailhub`, your address as support and
+   developer contact.
+4. **Audience:** pick **Personal** if it is offered. Otherwise pick **External** and add your
+   Google address under **Test users**. While the app is in testing, Google ends sign-ins after
+   7 days; mailhub then marks the account "Needs re-auth" and you click **Sign in with Google
+   again**.
+5. **Clients → Create client →** application type **Desktop app**. Copy the **Client ID** and
+   **Client secret**.
+6. In mailhub open **Accounts → Gmail (Google sign-in)**, paste both and click Save, then click
+   **Sign in with Google**. Google warns that the app is not verified (it is your own): continue
+   and tick every box on the consent screen.
+
+The Client ID is kept in mailhub's settings and the Client secret and your sign-in tokens in the
+system keychain (never in the database). `MAILHUB_GOOGLE_CLIENT_ID` and
+`MAILHUB_GOOGLE_CLIENT_SECRET` can provide defaults. Gmail's labels show as folders; Archive
+shows mail that is not in the Inbox (like Gmail's All Mail). "Delete forever" from Trash is
+refused by Gmail for mailhub's access level: Gmail empties Trash itself after 30 days.
 
 ## Desktop window and Outlook on the web accounts
 

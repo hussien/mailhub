@@ -23,7 +23,11 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # loopback redirect URI registered in Entra). The session cookie belongs to 127.0.0.1, so it is
 # not sent there: the route is public and accepts only a known, unexpired, single-use state.
 OAUTH_CALLBACK_PATH = "/auth/microsoft/callback"
-PUBLIC_PATHS = frozenset({"/healthz", "/auth/launch", OAUTH_CALLBACK_PATH})
+# Google sends the browser back to http://127.0.0.1:{port}/auth/google/callback: a cross-site
+# navigation, so the SameSite=Strict session cookie is not sent. Public like the Microsoft one,
+# GET only, and it acts only on a known, unexpired, single-use state.
+GOOGLE_CALLBACK_PATH = "/auth/google/callback"
+PUBLIC_PATHS = frozenset({"/healthz", "/auth/launch", OAUTH_CALLBACK_PATH, GOOGLE_CALLBACK_PATH})
 
 # Content-Security-Policy for app pages. Trade-off: the vendored Alpine.js standard build
 # evaluates x-data/x-on expressions with ``new Function`` and HTMX ``hx-on`` does the same, so
@@ -113,7 +117,10 @@ class SecurityGuard:
         hosts = self.callback_hosts if path == OAUTH_CALLBACK_PATH else self.allowed_hosts
         if request.headers.get("host", "") not in hosts:
             return _error(403, "forbidden", "unexpected Host header")
-        if path == OAUTH_CALLBACK_PATH and request.method not in ("GET", "HEAD"):
+        if path in (OAUTH_CALLBACK_PATH, GOOGLE_CALLBACK_PATH) and request.method not in (
+            "GET",
+            "HEAD",
+        ):
             return _error(405, "method_not_allowed", "the sign-in callback accepts only GET")
 
         if path in PUBLIC_PATHS:

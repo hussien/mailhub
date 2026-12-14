@@ -14,8 +14,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI
@@ -52,8 +52,15 @@ def greenmail() -> Iterator[GreenMail]:
 
 
 @pytest.fixture
-def live_app(tmp_path: Path) -> Iterator[LiveApp]:
-    with run_live_app(tmp_path) as live:
+def live_app_options() -> dict[str, Any]:
+    """Extra ``create_app`` keyword arguments; a test module overrides this fixture (e.g.
+    ``http_transport`` to route Gmail API calls to a fake)."""
+    return {}
+
+
+@pytest.fixture
+def live_app(tmp_path: Path, live_app_options: dict[str, Any]) -> Iterator[LiveApp]:
+    with run_live_app(tmp_path, **live_app_options) as live:
         yield live
 
 
@@ -61,19 +68,19 @@ def live_app(tmp_path: Path) -> Iterator[LiveApp]:
 def run_live_app(
     tmp_path: Path,
     *,
-    http_transport: httpx.AsyncBaseTransport | None = None,
     setup: Callable[[FastAPI], None] | None = None,
+    **options: Any,
 ) -> Iterator[LiveApp]:
-    """The app in a background server. ``http_transport`` routes its API calls (Google,
-    Graph) to in-process fakes; ``setup`` runs on the app before the server starts. A test
-    module overrides ``live_app`` with this to use them."""
+    """The app in a background server. ``options`` go to ``create_app`` (e.g.
+    ``http_transport`` routes API calls to in-process fakes); ``setup`` runs on the app before
+    the server starts."""
     port = _free_port()
     settings = Settings(data_dir=tmp_path / "data", port=port)
     app = create_app(
         settings,
         secret_store=EncryptedFileSecretStore(tmp_path / "secrets"),
         session_token=TOKEN,
-        http_transport=http_transport,
+        **options,
     )
     if setup is not None:
         setup(app)

@@ -31,6 +31,7 @@ from mailhub.storage.repos import (
     SettingsRepo,
 )
 from mailhub.web.deps import DbSession
+from mailhub.web.pages.google import landing_context as google_landing
 from mailhub.web.pages.microsoft import landing_context
 from mailhub.web.templating import render
 
@@ -291,9 +292,19 @@ def accounts_page(
     ms_reauth: int | None = None,
     smtp: str | None = None,
     ms_problem: str | None = None,
+    g_added: int | None = None,
+    g_reauth: int | None = None,
+    g_problem: str | None = None,
 ) -> HTMLResponse:
     accounts = _svc(request).overview()
     ctx = {
+        **google_landing(
+            request,
+            g_added=g_added,
+            g_reauth=g_reauth,
+            g_problem=g_problem,
+            emails={a.id: a.email for a in accounts},
+        ),
         **landing_context(
             request,
             ms_added=ms_added,
