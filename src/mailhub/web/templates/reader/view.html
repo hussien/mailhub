@@ -64,7 +64,11 @@
   {% endif %}
 
   {% if v.visible_attachments %}
-  <section class="reader-attachments" aria-label="Attachments">
+  {# Names at once from the cached body; the attachment rows (with ids) then replace this list
+     so each opens the viewer and has a download link (web/pages/attachments.py). #}
+  <section class="reader-attachments" aria-label="Attachments"
+           hx-get="/ui/attachments/message/{{ v.message_id }}" hx-trigger="load" hx-swap="outerHTML"
+           hx-target="this">
     <ul>
       {% for a in v.visible_attachments %}
       <li><span class="att-name" dir="auto">{{ a.filename }}</span> <span class="att-size">{{ a.size_label }}</span></li>

@@ -39,6 +39,8 @@ APP_CSP = "; ".join(
         "img-src 'self' data:",
         "font-src 'self'",
         "connect-src 'self'",
+        # PDF.js (attachment viewer) renders in a module Worker loaded from our own origin.
+        "worker-src 'self'",
         "frame-src 'self'",
         "object-src 'none'",
         "base-uri 'none'",

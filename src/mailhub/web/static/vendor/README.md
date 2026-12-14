@@ -11,13 +11,28 @@ one-line licence banner is added at the top.
 | `alpine-3.17.6.min.js` | alpinejs | 3.17.6 | MIT | npm `alpinejs` |
 | `squire-2.4.11.min.js` | squire-rte | 2.4.11 | MIT | npm `squire-rte`, `dist/squire.js` |
 | `purify-3.5.1.min.js` | dompurify | 3.5.1 | Apache-2.0 (dual MPL-2.0 OR Apache-2.0; used under Apache-2.0) | npm `dompurify`, `dist/purify.min.js` |
+| `pdf-5.7.284.min.mjs` | pdfjs-dist | 5.7.284 | Apache-2.0 | npm `pdfjs-dist`, `legacy/build/pdf.min.mjs` |
+| `pdf.worker-5.7.284.min.mjs` | pdfjs-dist | 5.7.284 | Apache-2.0 | npm `pdfjs-dist`, `legacy/build/pdf.worker.min.mjs` |
 
 SHA-256 at the time of vendoring:
 
 ```
 2af4acf5517a511b0738b011b9a0f6775e5821d2c2cb0d70bb06671252c26f5d  squire-2.4.11.min.js (before the banner line)
 e2b2eb392a362df483ef5e198d55357c566c9e201091e05d84bd60547edd2f35  purify-3.5.1.min.js
+93a1c3b8106822070313c9a001623d086be33bc1f7743081eef27353f7266959  pdf-5.7.284.min.mjs
+cd10f3bdfa9bb5eb7632776675385f5948f4b09afe6b8b563b6199aa99d5da52  pdf.worker-5.7.284.min.mjs
 ```
+
+## PDF.js for attachment previews
+
+The attachment viewer (`static/js/attachments.js`) renders PDF pages to `<canvas>` with PDF.js:
+the browser's own PDF plug-in never runs the file. Only the library and its worker are vendored
+(no viewer UI, no sandbox for PDF scripts, no source maps, no wasm decoders). The **legacy**
+build is used because the desktop window runs Qt WebEngine, whose Chromium is older than the
+modern build's target; it is unmodified, contains no `eval` or `new Function`, and is loaded as
+an ES module from `'self'` (`import()`), with the worker as a module `Worker` from `'self'`
+(`worker-src 'self'` in `web/security.py`). `isEvalSupported: false` is passed anyway. PDF
+JavaScript, XFA and annotations' scripts are never run.
 
 ## Why Squire for the mail editor
 

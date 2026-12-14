@@ -1,0 +1,15 @@
+{# Reader pane attachments, with ids: each one opens the viewer and has a download link. #}
+{% if rows %}
+<section class="reader-attachments" aria-label="Attachments" data-att-links>
+  <ul>
+    {% for a in rows %}
+    <li data-attachment-id="{{ a.id }}">
+      <a class="att-name" href="/ui/attachments/{{ a.id }}" data-att-view dir="auto">{{ a.filename }}</a>
+      <span class="att-size">{{ size(a.size) }}</span>
+      {% if not a.read_only %}<a class="att-download" href="{{ content_url(a.id) }}" download
+         aria-label="Download {{ a.filename }}" title="Download">Download</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}

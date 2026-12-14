@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="/static/css/tags.css">
   <link rel="stylesheet" href="/static/css/web.css">
   <link rel="stylesheet" href="/static/css/calendar.css">
+  <link rel="stylesheet" href="/static/css/attachments.css">
   <script src="/static/vendor/htmx-2.0.11.min.js" defer></script>
   <script src="/static/vendor/htmx-sse-2.2.4.min.js" defer></script>
   <script src="/static/js/app.js" defer></script>
@@ -33,6 +34,7 @@
   <script src="/static/js/panes.js" defer></script>
   <script src="/static/js/web.js" defer></script>
   <script src="/static/js/calendar.js" defer></script>
+  <script src="/static/js/attachments.js" defer></script>
   <script src="/static/vendor/alpine-3.17.6.min.js" defer></script>
 </head>
 {# Every HTMX request carries the CSRF token (double-submit cookie, see web/security.py). #}
@@ -46,6 +48,7 @@
       <input type="search" name="q" value="{{ search_q | default('') }}" placeholder="Search mail"
              aria-label="Search mail" autocomplete="off">
     </form>
+    <a class="topbar-link" href="/ui/attachments">Attachments</a>
     {# Tag management entry (Sprint 3, tags group). #}
     <a class="topbar-link" href="/ui/calendar">Calendar</a>
     <a class="topbar-link" href="/ui/tags">Tags</a>
