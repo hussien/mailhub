@@ -42,10 +42,11 @@ from mailhub.providers.microsoft.oauth import MicrosoftIdentity
 from mailhub.security.secrets import SecretStore, open_secret_store
 from mailhub.services.accounts import AccountService
 from mailhub.services.activity import ActivityLog
-from mailhub.services.attachments import AttachmentService
+from mailhub.services.attachments import AttachmentService, AutoPrefetch
 from mailhub.services.calendar import CalendarService, Fetch, fetch_feed
 from mailhub.services.mail_actions import MailActions
 from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
+from mailhub.services.reader import ReaderService
 from mailhub.services.send_safety import SendSafetyService
 from mailhub.services.web_accounts import WebAccountService
 from mailhub.services.web_mail import WebMailService
@@ -203,6 +204,10 @@ def create_app(
     async def fetch_raw(account_id: int, folder: str, remote_id: str) -> bytes:
         return await sync.worker(account_id).fetch_body(folder, remote_id)
 
+    actions = MailActions(sessions, the_clock, on_queued=sync.kick, activity=activity)
+    # Bodies downloaded for the attachments list are stored exactly like the reader does.
+    body_store = ReaderService(sessions, the_clock, actions, fetch_raw, bus)
+
     state = AppState(
         settings=settings,
         clock=the_clock,
@@ -215,7 +220,7 @@ def create_app(
         outbox=outbox,
         sync=sync,
         accounts=accounts,
-        actions=MailActions(sessions, the_clock, on_queued=sync.kick, activity=activity),
+        actions=actions,
         microsoft=MicrosoftSignIn(
             sessions,
             accounts,
@@ -253,16 +258,30 @@ def create_app(
             allow_loopback_http=settings.web_allow_loopback_http,
         ),
         attachments=AttachmentService(
-            sessions, the_clock, fetch_raw, cache_dir=settings.attachment_cache_dir
+            sessions,
+            the_clock,
+            fetch_raw,
+            cache_dir=settings.attachment_cache_dir,
+            cache_bytes=max(1, settings.attachment_cache_mb) * 1024 * 1024,
+            store_body=body_store.store_body,
         ),
     )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         outbox.recover()  # in-flight rows from a crash go back to the queue
+        prefetcher: AutoPrefetch | None = None
+        unsubscribe: Callable[[], None] | None = None
         if start_sync:
+            # Light automatic prefetch after sync passes, so the attachments list fills itself.
+            prefetcher = AutoPrefetch(state.attachments, the_clock)
+            unsubscribe = bus.subscribe(prefetcher.on_event)
             sync.start_all()
         yield
+        if unsubscribe is not None:
+            unsubscribe()
+        if prefetcher is not None:
+            await prefetcher.stop()
         await sync.stop_all()
 
     app = FastAPI(
