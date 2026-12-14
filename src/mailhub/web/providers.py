@@ -20,9 +20,15 @@ from mailhub.storage.models import Account, AccountKind
 
 class ApiProviders:
     def __init__(
-        self, secrets: SecretStore, transport: httpx.AsyncBaseTransport | None = None
+        self,
+        secrets: SecretStore,
+        transport: httpx.AsyncBaseTransport | None = None,
+        *,
+        microsoft: graph.GraphIdentity | None = None,
     ) -> None:
         self._secrets = secrets
+        # Makes Microsoft (MSAL) token sources for Graph accounts; None: the real MSAL.
+        self.microsoft = microsoft
         # None in production; tests (and the E2E harness) route every API call to a fake.
         self.transport = transport
 
@@ -41,7 +47,7 @@ class ApiProviders:
         if kind is AccountKind.GMAIL:
             return google.google_tokens(config, secret, save, self.transport)
         if kind is AccountKind.GRAPH:
-            return graph.graph_tokens(config, secret, save, self.transport)
+            return graph.graph_tokens(config, secret, save, self.transport, self.microsoft)
         raise ValidationError(f"{kind.value} accounts do not use API sign-in")
 
     def tokens_for(self, account: Account) -> BearerTokens:

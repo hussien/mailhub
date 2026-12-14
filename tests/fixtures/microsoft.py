@@ -3,7 +3,12 @@
 
 ``authorize_url`` is where ``begin`` sends the browser (E2E: a tiny local page that redirects
 back to the callback with a code). ``users[code]`` says who signs in with that code; the
-"access token" is the GreenMail password, which the XOAUTH2 proxy logs in with.
+"access token" is the GreenMail password, which the XOAUTH2 proxy logs in with (IMAP), or the
+fake Graph user's token (``tests/fakes/graph.py``).
+
+Token sources are scope-aware like MSAL's (``scopes`` is recorded) and support
+``access_token(force_refresh=True)``: a forced refresh issues a new token ``<token>.r<n>``,
+which the fake Graph accepts for the same user (T-SYNC-04).
 """
 
 from __future__ import annotations
@@ -11,13 +16,13 @@ from __future__ import annotations
 import json
 import secrets
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode
 
 from mailhub.domain.errors import AuthExpired
-from mailhub.domain.microsoft import AuthStart, OAuthFailure, SignedIn
+from mailhub.domain.microsoft import SCOPES, AuthStart, OAuthFailure, SignedIn
 
 
 @dataclass
@@ -44,6 +49,9 @@ class FakeMicrosoft:
     clients: list[tuple[str, str]] = field(default_factory=list)
     persisted: list[str] = field(default_factory=list)
     tokens_issued: int = 0
+    forced_refreshes: int = 0
+    # Scopes of every token source made (IMAP accounts: Outlook scopes; Graph: Graph scopes).
+    token_scopes: list[tuple[str, ...]] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def add_user(self, email: str, login: str, token: str) -> str:
@@ -62,8 +70,11 @@ class FakeMicrosoft:
         username: str,
         cache: str,
         persist: Callable[[str], None] | None = None,
+        *,
+        scopes: Sequence[str] = SCOPES,
     ) -> FakeTokenSource:
-        return FakeTokenSource(self, username, cache, persist)
+        self.token_scopes.append(tuple(scopes))
+        return FakeTokenSource(self, username, cache, persist, tuple(scopes))
 
 
 @dataclass
@@ -72,11 +83,22 @@ class FakeClient:
     client_id: str
     authority: str
 
-    def begin(self, redirect_uri: str, *, login_hint: str | None = None) -> AuthStart:
+    def begin(
+        self,
+        redirect_uri: str,
+        *,
+        login_hint: str | None = None,
+        scopes: Sequence[str] = SCOPES,
+    ) -> AuthStart:
         if self.ms.begin_error is not None:
             raise self.ms.begin_error
         state = secrets.token_urlsafe(16)
-        flow = {"state": state, "redirect_uri": redirect_uri, "login_hint": login_hint}
+        flow = {
+            "state": state,
+            "redirect_uri": redirect_uri,
+            "login_hint": login_hint,
+            "scopes": list(scopes),
+        }
         self.ms.begun.append(flow)
         q = urlencode({"state": state, "redirect_uri": redirect_uri, "client_id": self.client_id})
         return AuthStart(f"{self.ms.authorize_url}?{q}", state, flow)
@@ -101,21 +123,27 @@ class FakeTokenSource:
         username: str,
         cache: str,
         persist: Callable[[str], None] | None,
+        scopes: tuple[str, ...] = SCOPES,
     ) -> None:
         self.ms = ms
         self.username = username
         self.cache = json.loads(cache)
         self.persist = persist
+        self.scopes = scopes
+        self.current = str(self.cache["token"])
 
-    def access_token(self) -> str:
+    def access_token(self, *, force_refresh: bool = False) -> str:
         if self.ms.refresh_fails:
             raise AuthExpired("Your Microsoft sign-in has expired. Sign in with Microsoft again.")
         with self.ms._lock:
             self.ms.tokens_issued += 1
+            if force_refresh:
+                self.ms.forced_refreshes += 1
+                self.current = f"{self.cache['token']}.r{self.ms.forced_refreshes}"
             if self.ms.rotate:
                 self.cache["rt"] = int(self.cache["rt"]) + 1
                 value = json.dumps(self.cache)
                 self.ms.persisted.append(value)
                 if self.persist is not None:
                     self.persist(value)
-        return str(self.cache["token"])
+            return self.current

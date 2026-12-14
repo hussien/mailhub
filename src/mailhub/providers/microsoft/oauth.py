@@ -1,11 +1,14 @@
 """Microsoft identity platform through MSAL: the authorization-code flow (PKCE + state) for
-signing in, and a token source that refreshes access tokens for IMAP/SMTP XOAUTH2.
+signing in, and a token source that refreshes access tokens, either for IMAP/SMTP XOAUTH2
+(the Outlook scopes) or for Microsoft Graph (the Graph scopes, Sprint 5).
 
 Everything MSAL-specific stays in this module, behind two small objects:
 
 * ``MsalClient`` (``begin`` / ``finish``) runs the in-app sign-in;
 * ``MsalTokenSource`` (``access_token``) gives a valid token for each new connection and
-  writes the updated token cache back through ``persist``.
+  writes the updated token cache back through ``persist``. It is scope-aware (an account keeps
+  the scopes it signed in with) and ``access_token(force_refresh=True)`` skips the cached access
+  token after the server refused it (``BearerTokens``, T-SYNC-04).
 
 ``MicrosoftIdentity`` makes both. Tests pass a fake with the same two methods.
 
@@ -20,7 +23,7 @@ import json
 import logging
 import threading
 import warnings
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
 import msal  # type: ignore[import-untyped]
@@ -78,7 +81,13 @@ class MsalClient:
         except ValueError as exc:  # MSAL: authority/tenant discovery failed
             raise OAuthFailure("invalid_authority", str(exc)) from exc
 
-    def begin(self, redirect_uri: str, *, login_hint: str | None = None) -> AuthStart:
+    def begin(
+        self,
+        redirect_uri: str,
+        *,
+        login_hint: str | None = None,
+        scopes: Sequence[str] = SCOPES,
+    ) -> AuthStart:
         app = self._app()
         with warnings.catch_warnings():
             # MSAL suggests response_mode=form_post. The code comes back in the query instead
@@ -86,7 +95,7 @@ class MsalClient:
             # trips browser form warnings, and PKCE already binds the code to this app.
             warnings.simplefilter("ignore", UserWarning)
             flow = app.initiate_auth_code_flow(
-                list(SCOPES),
+                list(scopes),
                 redirect_uri=redirect_uri,
                 login_hint=login_hint,
                 prompt=None if login_hint else "select_account",
@@ -124,8 +133,10 @@ class MsalTokenSource:
         persist: Persist | None = None,
         *,
         app_factory: AppFactory = _msal_app,
+        scopes: Sequence[str] = SCOPES,
     ) -> None:
         self._client_id = client_id
+        self._scopes = list(scopes)
         self._authority = authority
         self._username = username
         self._cache = msal.SerializableTokenCache()
@@ -137,7 +148,9 @@ class MsalTokenSource:
         self._app: Any = None
         self._lock = threading.Lock()
 
-    def access_token(self) -> str:
+    def access_token(self, *, force_refresh: bool = False) -> str:
+        """A valid access token. ``force_refresh``: the last one was refused (HTTP 401) before
+        it expired, so get a new one with the refresh token instead of the cached one."""
         with self._lock:
             try:
                 if self._app is None:
@@ -148,7 +161,9 @@ class MsalTokenSource:
                 accounts = app.get_accounts(username=self._username) or app.get_accounts()
                 if not accounts:
                     raise AuthExpired("no Microsoft sign-in is stored; sign in again")
-                result = app.acquire_token_silent_with_error(list(SCOPES), account=accounts[0])
+                result = app.acquire_token_silent_with_error(
+                    self._scopes, account=accounts[0], force_refresh=force_refresh
+                )
             except (requests.RequestException, OSError) as exc:
                 raise ProviderUnavailable(f"cannot reach Microsoft: {type(exc).__name__}") from exc
             except ValueError as exc:
@@ -191,7 +206,15 @@ class MicrosoftIdentity:
         username: str,
         cache: str,
         persist: Persist | None = None,
+        *,
+        scopes: Sequence[str] = SCOPES,
     ) -> MsalTokenSource:
         return MsalTokenSource(
-            client_id, authority, username, cache, persist, app_factory=self._factory
+            client_id,
+            authority,
+            username,
+            cache,
+            persist,
+            app_factory=self._factory,
+            scopes=scopes,
         )
