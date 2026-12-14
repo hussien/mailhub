@@ -10,3 +10,13 @@ dist/
 *.db
 *.db-journal
 .mailhub-data/
+
+# Never commit secrets, local mail data or logs
+.env
+.env.*
+*.sqlite
+*.sqlite3
+*.log
+activity/
+*.pem
+*.key
