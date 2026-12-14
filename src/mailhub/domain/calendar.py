@@ -448,3 +448,68 @@ def parse_web_events(raw: Any, local: tzinfo = UTC) -> tuple[list[ParsedEvent], 
         )
         open_ids[uid] = rid
     return list(out.values()), open_ids
+
+
+# -- calendars read and written through an API (Google Calendar, Microsoft Graph) ----------
+
+
+@dataclass(frozen=True)
+class RemoteCalendarInfo:
+    """One calendar of an API account."""
+
+    id: str
+    name: str
+    color: str | None  # "#rrggbb", or None for the account's colour
+    writable: bool
+    primary: bool
+
+
+@dataclass(frozen=True)
+class RemoteEvent:
+    """One event (or one occurrence of a series) of an API calendar, times in UTC (all-day
+    events: 00:00 UTC of the first day to 00:00 UTC of the day after the last)."""
+
+    id: str
+    etag: str | None
+    summary: str
+    location: str
+    description: str
+    start: datetime
+    end: datetime
+    all_day: bool
+    organizer: str = ""
+    ical_uid: str = ""
+    series_id: str | None = None
+    cancelled: bool = False
+
+
+@dataclass(frozen=True)
+class RemoteChanges:
+    """Events read from an API calendar. ``full``: every event of the window (others in it are
+    gone); otherwise only the changed ones and the ids of ``removed`` ones. ``cursor`` reads
+    only later changes next time (None: read the whole window again)."""
+
+    events: list[RemoteEvent]
+    removed: list[str]
+    cursor: str | None
+    full: bool
+
+
+def remote_text(value: Any, limit: int) -> str:
+    """One line of text from an API event (title, place)."""
+    return _text(value, limit)
+
+
+def remote_block(value: Any, limit: int = MAX_DESCRIPTION) -> str:
+    return _block(value, limit)
+
+
+def utc_day(d: date) -> datetime:
+    """00:00 UTC of a day (how all-day events are stored)."""
+    return _day(d)
+
+
+def clamp_span(start: datetime, end: datetime) -> datetime:
+    """An event's end, at or after its start and at most ``MAX_SPAN`` later."""
+    end = max(end, start)
+    return min(end, start + MAX_SPAN)

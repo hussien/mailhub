@@ -1,0 +1,44 @@
+<section id="google" class="ms-signin google-signin" aria-labelledby="google-title">
+  <h2 id="google-title">Gmail (Google sign-in)</h2>
+  <p class="help">Gmail and Google Workspace accounts sign in with Google. One sign-in gives mailhub your mail (through the Gmail API) and your Google calendars. mailhub never sees your Google password.</p>
+  {% if google_message %}<p class="banner ok" role="status" data-google-message>{{ google_message }}</p>{% endif %}
+  {% if google_problem %}
+  <div class="banner error ms-problem" role="alert" data-google-problem="{{ google_problem.kind }}">
+    <p><strong>{{ google_problem.title }}</strong> {{ google_problem.message }}</p>
+    {% if google_problem.code or google_problem.detail %}
+    <p class="help">Google said:{% if google_problem.code %} {{ google_problem.code }}{% endif %}{% if google_problem.detail %} – {{ google_problem.detail }}{% endif %}</p>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if google.configured %}
+  <p><a class="button primary" href="/auth/google/start" data-google-signin>Sign in with Google</a>
+    <span class="help">Adds the Gmail account, or signs an existing one in again.</span></p>
+  {% endif %}
+
+  <form class="ms-settings google-settings" hx-post="/ui/accounts/google" hx-target="#google" hx-swap="outerHTML">
+    {% if google_error %}<p class="banner error" role="alert">{{ google_error }}</p>{% endif %}
+    <label>Client ID
+      <input name="client_id" value="{{ google_form.get('client_id', '' if google.from_env else google.client_id) }}"
+             placeholder="{{ google.client_id if google.from_env else '1234567890-abc.apps.googleusercontent.com' }}"
+             spellcheck="false" autocomplete="off" size="50"></label>
+    <label>Client secret
+      <input name="client_secret" type="password" value="" autocomplete="off" spellcheck="false" size="40"
+             placeholder="{{ 'saved (leave empty to keep it)' if google.has_secret else '' }}"></label>
+    {% if google.from_env %}<p class="help">Using the client ID from MAILHUB_GOOGLE_CLIENT_ID. Enter one here to override it.</p>{% endif %}
+    <button type="submit">Save</button>
+  </form>
+
+  <details class="ms-howto google-howto"{% if not google.configured %} open{% endif %}>
+    <summary>How to set up Google sign-in (one time)</summary>
+    <p class="help">Google requires every mail app to have its own Google Cloud client. mailhub ships none, so you create one (free).</p>
+    <ol>
+      <li>Open <strong>https://console.cloud.google.com</strong> and create a project (any name).</li>
+      <li>APIs &amp; Services → Library: enable the <strong>Gmail API</strong> and the <strong>Google Calendar API</strong>.</li>
+      <li>Google Auth Platform → <strong>Branding</strong>: app name <strong>mailhub</strong>, your email as support and developer contact.</li>
+      <li><strong>Audience</strong>: choose <em>Personal</em> if offered; otherwise <em>External</em>, and add your Google address under <strong>Test users</strong>. While the app is in testing, Google ends sign-ins after 7 days: then just sign in again.</li>
+      <li><strong>Clients</strong> → Create client → Application type <strong>Desktop app</strong>. Copy the <strong>Client ID</strong> and <strong>Client secret</strong> into the fields above and click Save.</li>
+    </ol>
+    <p class="help">Google shows a warning that the app is not verified: it is your own app, so continue. Tick every box on the consent screen.</p>
+  </details>
+</section>

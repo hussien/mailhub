@@ -378,6 +378,8 @@ class CalendarSource(enum.StrEnum):
     LOCAL = "local"  # MailHub's own calendar on this computer: add, edit, delete
     ICS = "ics"  # an iCal link (Google's secret address, a published calendar): read only
     WEB = "web"  # an Outlook on the web account's calendar, read in the desktop window
+    GOOGLE = "google"  # a Google Calendar of a Gmail account signed in with Google (API)
+    GRAPH = "graph"  # an Outlook calendar of a Microsoft Graph account (API)
 
 
 class Calendar(Base):
@@ -399,9 +401,19 @@ class Calendar(Base):
     last_sync_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    # API calendars (Google, Graph): the provider's calendar id, whether the account may add
+    # and change events in it, whether it is the account's main calendar, the incremental
+    # sync cursor (Google syncToken) and the end of the last full window read.
+    remote_id: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    can_write: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
+    sync_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    window_end: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     @property
     def writable(self) -> bool:
+        if self.source in (CalendarSource.GOOGLE, CalendarSource.GRAPH):
+            return self.can_write
         return self.source is CalendarSource.LOCAL
 
 
@@ -429,6 +441,12 @@ class CalendarEvent(Base):
     organizer: Mapped[str] = mapped_column(String(320), default="")
     web_open_id: Mapped[str | None] = mapped_column(String(500), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    # API calendars: the provider's event id, its version (Google etag, Graph @odata.etag:
+    # sent as If-Match so a change made elsewhere is a conflict) and, for one occurrence of a
+    # series, the series' id.
+    remote_id: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    etag: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    series_id: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("calendar_id", "uid", "recurrence_id", name="uq_event_uid"),

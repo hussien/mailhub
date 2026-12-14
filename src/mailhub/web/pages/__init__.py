@@ -12,6 +12,7 @@ from mailhub.web.pages import (
     chat,
     compose,
     events,
+    google,
     inbox,
     microsoft,
     reader,
@@ -28,6 +29,7 @@ router.include_router(reader.router)
 router.include_router(compose.router)
 router.include_router(accounts.router)
 router.include_router(microsoft.router)
+router.include_router(google.router)
 router.include_router(events.router)
 router.include_router(search.router)
 router.include_router(tags.router)

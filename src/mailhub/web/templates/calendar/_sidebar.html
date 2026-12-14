@@ -14,16 +14,24 @@
       <span class="cal-kind muted small">
         {% if c.source == "local" %}add and edit here
         {% elif c.source == "web" %}Outlook (read-only)
+        {% elif c.source in ("google", "graph") %}{{ "Google" if c.source == "google" else "Microsoft" }}{% if c.primary %} · main{% endif %}{% if not c.writable %} (read-only){% endif %}{% if c.account_name and c.account_name != c.name %} · {{ c.account_name }}{% endif %}
         {% else %}iCal link (read-only){% if c.account_name %} · {{ c.account_name }}{% endif %}{% endif %}
       </span>
       {% if c.last_error %}<span class="cal-error small" role="status">{{ c.last_error }}</span>{% endif %}
-      {% if c.source == "ics" %}
+      {% if c.source == "ics" and c.superseded_by %}
+      <p class="cal-superseded small" data-cal-superseded>Now read directly from {{ c.superseded_by }}. Remove the iCal link?
+        <button type="button" class="link small" hx-post="/ui/calendar/calendars/{{ c.id }}/remove"
+                hx-swap="none">Remove the link</button></p>
+      {% elif c.source == "ics" %}
       <button type="button" class="link small" hx-post="/ui/calendar/calendars/{{ c.id }}/remove"
               hx-swap="none" hx-confirm="Remove the calendar {{ c.name }} from MailHub?">Remove</button>
       {% endif %}
     </li>
     {% endfor %}
   </ul>
+  {% for name, message in api_problems %}
+  <p class="cal-error small" role="status" data-cal-api-problem>{{ name }}: {{ message }}</p>
+  {% endfor %}
   <details class="cal-add-feed">
     <summary>Add a calendar from a link</summary>
     <form hx-post="/ui/calendar/feeds" hx-target="#cal-feed-result" hx-swap="innerHTML">
@@ -38,7 +46,8 @@
       <button type="submit" class="primary">Add calendar</button>
       <div id="cal-feed-result" aria-live="polite"></div>
     </form>
-    <p class="muted small">Gmail: in Google Calendar open Settings, choose the calendar, and copy
+    <p class="muted small">Accounts signed in with Google or Microsoft show their calendars
+      without a link. For other accounts: Gmail: in Google Calendar open Settings, choose the calendar, and copy
       “Secret address in iCal format”. Outlook: Settings › Calendar › Shared calendars ›
       Publish a calendar, then copy the ICS link. MailHub keeps the link in your keychain.</p>
   </details>
