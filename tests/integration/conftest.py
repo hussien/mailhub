@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -19,7 +19,7 @@ from mailhub.providers.imap_smtp.config import ImapSmtpConfig
 from mailhub.security.secrets import EncryptedFileSecretStore
 from mailhub.services.accounts import AccountService
 from mailhub.services.mail_actions import MailActions
-from mailhub.storage.models import Account, Message
+from mailhub.storage.models import Account, AccountKind, Message
 from mailhub.sync.engine import SyncEngine
 from mailhub.sync.outbox import Outbox
 from mailhub.sync.worker import AccountWorker
@@ -58,6 +58,10 @@ class Hub:
     providers: dict[int, list[MailProvider]]
     page_size: int = 500
     wrap: dict[int, type] = field(default_factory=dict)
+    # Providers of other account kinds (Sprint 5: Gmail API, Graph), set by contract backends.
+    builders: dict[AccountKind, Callable[[Account, str], MailProvider]] = field(
+        default_factory=dict
+    )
 
     def worker(self, account_id: int) -> AccountWorker:
         return self.engine.worker(account_id)
@@ -102,12 +106,17 @@ async def hub(
 
     def make_provider(account: Account, password: str) -> MailProvider:
         h = holder["hub"]
-        p: MailProvider = ImapSmtpProvider(
-            ImapSmtpConfig.from_json(dict(account.config)),
-            password,
-            sleeper=sleeps,
-            page_size=h.page_size,
-        )
+        build = h.builders.get(account.kind)
+        p: MailProvider
+        if build is not None:
+            p = build(account, password)
+        else:
+            p = ImapSmtpProvider(
+                ImapSmtpConfig.from_json(dict(account.config)),
+                password,
+                sleeper=sleeps,
+                page_size=h.page_size,
+            )
         wrapper = h.wrap.get(account.id)
         if wrapper is not None:
             p = wrapper(p)

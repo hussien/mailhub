@@ -47,6 +47,9 @@ class ChangeSet:
     covers: Callable[[str], bool] | None = None
     # The initial pass over the sync window has finished.
     initial_done: bool = True
+    # Remote ids deleted on the server (or no longer in this folder: a Gmail label removed,
+    # a Graph message moved out). Used by change-log providers (Gmail history, Graph delta).
+    deleted: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

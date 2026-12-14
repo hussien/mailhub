@@ -137,6 +137,10 @@ def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) ->
             stats.updated += 1
 
     doomed: list[int] = []
+    for rid in cs.deleted:
+        row = by_remote.pop(rid, None)
+        if row is not None:
+            doomed.append(row.id)
     if cs.full_snapshot and cs.covers is not None:
         new_ids = {rm.remote_id for rm in cs.new}
         for rid, m in by_remote.items():

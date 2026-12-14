@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Protocol
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -52,7 +53,7 @@ from mailhub.services.send_safety import SendSafetyService
 from mailhub.services.web_accounts import WebAccountService
 from mailhub.services.web_mail import WebMailService
 from mailhub.storage.db import make_engine, make_sessionmaker, migrate
-from mailhub.storage.models import Account
+from mailhub.storage.models import Account, AccountKind
 from mailhub.sync.engine import SyncEngine
 from mailhub.sync.outbox import Outbox
 from mailhub.sync.worker import AccountWorker
@@ -66,6 +67,7 @@ from mailhub.web.api import search as search_api
 from mailhub.web.api import settings as settings_api
 from mailhub.web.api import tags as tags_api
 from mailhub.web.api import web_accounts as web_api
+from mailhub.web.providers import ApiProviders
 from mailhub.web.security import CSRF_COOKIE, SESSION_COOKIE, SecurityGuard, _eq
 from mailhub.web.templating import STATIC_DIR
 
@@ -107,6 +109,7 @@ class AppState:
     calendar: CalendarService
     chat: ChatAppService
     attachments: AttachmentService
+    api: ApiProviders
 
 
 def _status_for(exc: MailhubError) -> tuple[int, str]:
@@ -143,6 +146,7 @@ def create_app(
     microsoft: Identity | None = None,
     microsoft_servers: MicrosoftServers = OFFICE365,
     calendar_fetch: Fetch | None = None,
+    http_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     settings.ensure_dirs()
@@ -177,7 +181,13 @@ def create_app(
             persist if ref is not None else None,
         )
 
+    # Gmail API and Microsoft Graph accounts (Sprint 5); ``http_transport`` routes their HTTP
+    # calls to a fake in tests.
+    api = ApiProviders(store, http_transport)
+
     def make_provider(account: Account, secret: str) -> MailProvider:
+        if account.kind in (AccountKind.GMAIL, AccountKind.GRAPH):
+            return api.provider(account, secret)
         config = ImapSmtpConfig.from_json(dict(account.config))
         return ImapSmtpProvider(config, credential(config, secret, account.secret_ref))
 
@@ -200,6 +210,7 @@ def create_app(
     activity = ActivityLog(sessions, the_clock, settings.activity_dir, bus=bus)
     accounts = AccountService(sessions, secret_store, sync, the_clock, bus, test_connection)
     holder["accounts"] = accounts
+    accounts.api_tester = api.check
     accounts.web_profiles = settings.web_profiles_dir
     accounts.web_loopback_http = settings.web_allow_loopback_http
     accounts.activity = activity
@@ -271,6 +282,7 @@ def create_app(
             cache_bytes=max(1, settings.attachment_cache_mb) * 1024 * 1024,
             store_body=body_store.store_body,
         ),
+        api=api,
     )
 
     @asynccontextmanager
