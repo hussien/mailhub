@@ -97,6 +97,6 @@ jobs:
       - name: Desktop window tests
         env:
           QT_QPA_PLATFORM: offscreen
-          QTWEBENGINE_CHROMIUM_FLAGS: "--no-sandbox --disable-gpu"
+          QTWEBENGINE_CHROMIUM_FLAGS: "--no-sandbox --disable-gpu --use-fake-device-for-media-stream"
           MAILHUB_REQUIRE_DESKTOP: "1"
         run: uv run pytest -m desktop -v

@@ -50,6 +50,13 @@ function notify(title, body) {{
     return p;
   }});
 }}
+function askMedia(video) {{
+  window.mediaResult = "";
+  navigator.mediaDevices.getUserMedia({{ audio: true, video: !!video }}).then(
+    (s) => {{ s.getTracks().forEach((t) => t.stop()); window.mediaResult = "granted"; }},
+    (e) => {{ window.mediaResult = "denied:" + e.name; }});
+  return 1;
+}}
 function openPopup() {{ return !!window.open("/popup", "signin", "width=420,height=520"); }}
 function askLocation() {{
   return new Promise((ok) => navigator.geolocation.getCurrentPosition(

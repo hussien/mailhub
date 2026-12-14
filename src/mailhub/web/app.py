@@ -43,6 +43,7 @@ from mailhub.security.secrets import SecretStore, open_secret_store
 from mailhub.services.accounts import AccountService
 from mailhub.services.activity import ActivityLog
 from mailhub.services.calendar import CalendarService, Fetch, fetch_feed
+from mailhub.services.chat_apps import ChatAppService
 from mailhub.services.mail_actions import MailActions
 from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
 from mailhub.services.send_safety import SendSafetyService
@@ -55,6 +56,7 @@ from mailhub.sync.outbox import Outbox
 from mailhub.sync.worker import AccountWorker
 from mailhub.web import pages
 from mailhub.web.api import accounts as accounts_api
+from mailhub.web.api import chat_apps as chat_api
 from mailhub.web.api import drafts as drafts_api
 from mailhub.web.api import messages as messages_api
 from mailhub.web.api import search as search_api
@@ -100,6 +102,7 @@ class AppState:
     activity: ActivityLog
     send_safety: SendSafetyService
     calendar: CalendarService
+    chat: ChatAppService
 
 
 def _status_for(exc: MailhubError) -> tuple[int, str]:
@@ -245,6 +248,9 @@ def create_app(
             fetch=calendar_fetch or fetch_feed,
             allow_loopback_http=settings.web_allow_loopback_http,
         ),
+        chat=ChatAppService(
+            sessions, the_clock, bus, allow_loopback_http=settings.web_allow_loopback_http
+        ),
     )
 
     @asynccontextmanager
@@ -293,6 +299,7 @@ def create_app(
     app.include_router(tags_api.router, prefix="/api/v1")
     app.include_router(drafts_api.router, prefix="/api/v1")
     app.include_router(web_api.router, prefix="/api/v1")
+    app.include_router(chat_api.router, prefix="/api/v1")
     app.include_router(pages.router)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     return app

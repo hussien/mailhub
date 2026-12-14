@@ -13,6 +13,9 @@ router = APIRouter()
 FORWARDED = {
     "mail.changed",
     "calendar.changed",
+    "chat.apps",
+    "chat.notification",
+    "chat.unread",
     "sync.status",
     "send.failed",
     "send.sent",

@@ -2,10 +2,12 @@
 // world (QWebEngineScript.ApplicationWorld): the page's own scripts cannot see or call it, and
 // the page's Content-Security-Policy does not apply to it. It shares the DOM with the page.
 //
-// It reports where the web account slot (#web-account) is on screen, so the window can lay the
-// account's own browser view exactly over it, and it hides the slot's browser-mode card.
-// Messages: {account: null} (no slot shown) or {account, x, y, w, h[, open]} in CSS pixels;
-// ``open`` is the Outlook address of a message to show (the window checks it is the account's).
+// It reports where the web account slot (#web-account) or chat app slot (#chat-app) is on
+// screen, so the window can lay the site's own browser view exactly over it, and it hides the
+// slot's browser-mode card.
+// Messages: {account: null} (no slot shown), {account, x, y, w, h[, open]} or
+// {chat, x, y, w, h} in CSS pixels; ``open`` is the Outlook address of a message to show (the
+// window checks it is the account's).
 (() => {
   if (window.__mailhubShellBridge) return;
   window.__mailhubShellBridge = true;
@@ -17,7 +19,9 @@
   let observed = null;
   let pending = false;
 
-  const slotEl = () => document.querySelector("#web-account[data-web-account]");
+  const slotEl = () =>
+    document.querySelector("#web-account[data-web-account]") ||
+    document.querySelector("#chat-app[data-chat-app]");
 
   function measure() {
     pending = false;
@@ -29,8 +33,11 @@
       const y = Math.max(0, r.top);
       const w = Math.max(0, Math.min(window.innerWidth, r.right) - x);
       const h = Math.max(0, Math.min(window.innerHeight, r.bottom) - y);
-      const id = Number(slot.dataset.webAccount);
-      if (Number.isInteger(id) && w > 0 && h > 0) {
+      const chat = slot.id === "chat-app";
+      const id = Number(chat ? slot.dataset.chatApp : slot.dataset.webAccount);
+      if (chat && Number.isInteger(id) && w > 0 && h > 0) {
+        msg = { chat: id, x, y, w, h };
+      } else if (Number.isInteger(id) && w > 0 && h > 0) {
         msg = { account: id, x, y, w, h };
         // "Reply or forward in Outlook" on a read-only copy: open the site at that message.
         if (slot.dataset.webOpenUrl) msg.open = slot.dataset.webOpenUrl;

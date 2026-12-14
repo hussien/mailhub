@@ -1,0 +1,90 @@
+{# Add, change, order and remove chat apps. Swapped whole; hx-disinherit keeps each form's target. #}
+{% from "chat/_icon.html" import chat_icon %}
+{% macro icon_field(id_prefix) -%}
+<label>Icon picture <span class="muted small">(PNG, JPEG, GIF or WebP, up to {{ max_icon // 1000 }} KB; optional)</span>
+  <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" data-chat-icon-file
+         data-max-bytes="{{ max_icon }}" id="{{ id_prefix }}-icon-file"></label>
+<input type="hidden" name="icon" value="" data-chat-icon-value>
+<p class="chat-icon-error banner error" role="alert" data-chat-icon-error hidden></p>
+<img class="chat-icon chat-icon-preview" alt="Chosen icon" width="28" height="28" data-chat-icon-preview hidden>
+{%- endmacro %}
+<section id="chat-manager" class="chat-manager" aria-labelledby="chat-manager-title" hx-disinherit="*">
+  <h2 id="chat-manager-title">Chat apps</h2>
+  <p class="muted">Each app shows on the left. Click it to open it in the main pane of MailHub's
+    desktop window. Every app signs in on its own (MailHub never sees its password) and stays
+    signed in.</p>
+  {% if notice %}<div class="banner ok" role="status">{{ notice }}</div>{% endif %}
+  {% if error and not error_for %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+
+  <form class="chat-add" hx-post="/ui/chat/apps" hx-target="#chat-manager" hx-swap="outerHTML"
+        x-data="{ preset: '{{ draft.get('preset', 'custom') }}' }">
+    <h3>Add an app</h3>
+    <label>App
+      <select name="preset" x-model="preset" data-chat-preset>
+        {% for p in presets.values() %}
+        <option value="{{ p.key }}" {% if draft.get('preset', 'custom') == p.key %}selected{% endif %}>{{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div x-show="preset === 'custom'">
+      <label>Name <input type="text" name="name" maxlength="60" autocomplete="off"
+                         value="{{ draft.get('name', '') }}" placeholder="Slack"></label>
+      <label>Web address <input type="url" name="url" maxlength="2000" autocomplete="off"
+                                value="{{ draft.get('url', '') }}" placeholder="https://app.slack.com/client"></label>
+      <label>Colour <input type="color" name="color" value="{{ draft.get('color') or '#6b7280' }}"></label>
+      {{ icon_field("add") }}
+    </div>
+    <button type="submit" class="primary">Add app</button>
+  </form>
+
+  <h3>Your apps</h3>
+  {% if apps %}
+  <ul class="chat-list" role="list">
+    {% for a in apps %}
+    <li class="chat-item" data-chat-item="{{ a.id }}">
+      <div class="chat-item-head">
+        {{ chat_icon(a) }}
+        <strong>{{ a.name }}</strong>
+        <span class="muted small chat-item-url">{{ a.url }}</span>
+        <span class="chat-item-order">
+          <button type="button" class="link" title="Move up" aria-label="Move {{ a.name }} up"
+                  hx-post="/ui/chat/apps/{{ a.id }}/move" hx-vals='{"step": "up"}'
+                  hx-target="#chat-manager" hx-swap="outerHTML" {% if loop.first %}disabled{% endif %}>↑</button>
+          <button type="button" class="link" title="Move down" aria-label="Move {{ a.name }} down"
+                  hx-post="/ui/chat/apps/{{ a.id }}/move" hx-vals='{"step": "down"}'
+                  hx-target="#chat-manager" hx-swap="outerHTML" {% if loop.last %}disabled{% endif %}>↓</button>
+        </span>
+      </div>
+      {% if error and error_for == a.id %}<div class="banner error" role="alert">{{ error }}</div>{% endif %}
+      <details {% if error_for == a.id %}open{% endif %}>
+        <summary>Change</summary>
+        <form class="chat-edit" hx-post="/ui/chat/apps/{{ a.id }}" hx-target="#chat-manager" hx-swap="outerHTML">
+          <label>Name <input type="text" name="name" maxlength="60" required autocomplete="off" value="{{ a.name }}"></label>
+          <label>Web address <input type="url" name="url" maxlength="2000" required autocomplete="off" value="{{ a.url }}"></label>
+          <label>Colour <input type="color" name="color" value="{{ a.color }}"></label>
+          {{ icon_field("app-" ~ a.id) }}
+          {% if a.icon %}<label><input type="checkbox" name="clear_icon" value="1"> Remove its picture</label>{% endif %}
+          <label><input type="checkbox" name="notifications" value="1" {% if a.notifications %}checked{% endif %}>
+            Show its desktop notifications (messages, calls)</label>
+          <button type="submit">Save</button>
+        </form>
+      </details>
+      {% if confirm == a.id %}
+      <div class="tag-confirm" role="alertdialog" aria-labelledby="chat-confirm-{{ a.id }}">
+        <p id="chat-confirm-{{ a.id }}">Remove {{ a.name }}? Its sign-in in MailHub's window is
+          deleted too. You can add it again later.</p>
+        <button type="button" class="danger" hx-post="/ui/chat/apps/{{ a.id }}/remove"
+                hx-target="#chat-manager" hx-swap="outerHTML">Remove {{ a.name }}</button>
+        <button type="button" hx-get="/ui/chat/manage" hx-target="#chat-manager" hx-swap="outerHTML">Cancel</button>
+      </div>
+      {% else %}
+      <button type="button" class="link chat-remove" hx-get="/ui/chat/manage?confirm={{ a.id }}"
+              hx-target="#chat-manager" hx-swap="outerHTML">Remove…</button>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">No apps. Add Microsoft Teams, Zoom, Google Meet or any other web app above.</p>
+  {% endif %}
+</section>

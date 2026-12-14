@@ -136,6 +136,25 @@ UV_PYTHON_PREFERENCE=only-managed uv sync
 uv run mailhub --window
 ```
 
+## Chats: Teams, Zoom, Google Meet and other chat apps
+
+The **Chats** tab in the top bar lists your chat and meeting apps in the left pane, each with
+its icon. Click one and it opens in the main pane of the desktop window
+(`uv run mailhub --window`), in its own browser profile, so it stays signed in and MailHub never
+sees its password. Microsoft Teams, Zoom and Google Meet are there from the start; add any other
+web app (name, https address, colour and an optional PNG/JPEG/GIF/WebP icon) from
+**+ Add or manage apps**, where you can also rename, reorder or remove apps (removing one also
+deletes its sign-in).
+
+- The first time an app wants your camera, microphone or screen, MailHub asks; "Allow" is
+  remembered for that app, "Don't allow" only for that time. Screen sharing lets you pick the
+  screen or window.
+- Apps stay loaded when you switch to mail or another app, so a call keeps going.
+- Their desktop notifications (messages, calls) show like MailHub's own, with a badge on the
+  app's icon; each app's notifications can be turned off on the manage page.
+- Links to other sites open in your normal browser; sign-in and meeting pop-ups stay in MailHub.
+- In a normal browser tab (`uv run mailhub`), each app has a button that opens it in a new tab.
+
 ## Calendar
 
 **Calendar** in the top bar shows every account's events in one month, week, day or agenda

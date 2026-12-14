@@ -1,0 +1,24 @@
+{# The app list in the left pane. Reloads after changes here, in other tabs or in the window. #}
+{% from "chat/_icon.html" import chat_icon %}
+<div class="chat-sidebar" id="chat-sidebar"
+     hx-get="/ui/chat/sidebar{% if current %}?current={{ current }}{% endif %}"
+     hx-trigger="chat-changed from:body, sse:chat.apps" hx-target="this" hx-swap="outerHTML">
+  <h2 class="picker-title">Chats</h2>
+  {% if apps %}
+  <ul class="chat-apps" role="list">
+    {% for a in apps %}
+    <li>
+      <a class="chat-app-link" href="/ui/chat/{{ a.id }}" data-chat-link="{{ a.id }}" title="{{ a.name }}"
+         {% if a.id == current %}aria-current="page"{% endif %}>
+        {{ chat_icon(a) }}
+        <span class="chat-app-name">{{ a.name }}</span>
+        <span class="unread" data-chat-unread-for="{{ a.id }}" aria-label="new">{{ badges.get(a.id) or '' }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted small">No apps yet.</p>
+  {% endif %}
+  <a class="chat-manage-link" href="/ui/chat/manage" data-chat-manage>+ Add or manage apps</a>
+</div>
