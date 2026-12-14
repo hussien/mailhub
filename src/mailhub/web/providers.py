@@ -12,8 +12,11 @@ import httpx
 from mailhub.domain.errors import ValidationError
 from mailhub.domain.oauth import BearerTokens
 from mailhub.providers.base import MailProvider
+from mailhub.providers.calendar_base import RemoteCalendars
 from mailhub.providers.google import wiring as google
+from mailhub.providers.google.calendar import GoogleCalendar
 from mailhub.providers.graph import wiring as graph
+from mailhub.providers.graph.calendar import GraphCalendar
 from mailhub.security.secrets import SecretStore
 from mailhub.storage.models import Account, AccountKind
 
@@ -66,3 +69,14 @@ class ApiProviders:
         if kind is AccountKind.GRAPH:
             return await graph.check_graph(config, tokens, self.transport)
         raise ValidationError(f"{kind.value} accounts do not use API sign-in")
+
+    def calendars(self, account: Account) -> RemoteCalendars:
+        """The Google Calendar or Graph calendar client of a stored API account (for
+        ``CalendarService``); its token source is ``tokens_for`` (looked up on each call, so
+        tests can replace it)."""
+        tokens = self.tokens_for(account)
+        if account.kind is AccountKind.GMAIL:
+            return GoogleCalendar(tokens, transport=self.transport)
+        if account.kind is AccountKind.GRAPH:
+            return GraphCalendar(tokens, transport=self.transport)
+        raise ValidationError(f"{account.kind.value} accounts have no API calendars")

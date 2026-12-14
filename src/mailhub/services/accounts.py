@@ -340,6 +340,7 @@ class AccountService:
         if start_sync:
             self._engine.start(account_id)
         self._log("account_added", account_id, f"account {email} ({_KIND_LABEL[kind]})")
+        self._bus.publish("account.added", account_id=account_id, account_kind=kind.value)
         return AddResult(account_id, warning)
 
     async def replace_api_credentials(

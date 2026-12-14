@@ -270,6 +270,7 @@ def create_app(
             tz=settings.tz,
             fetch=calendar_fetch or fetch_feed,
             allow_loopback_http=settings.web_allow_loopback_http,
+            remote=api.calendars,  # Google Calendar and Graph calendars (Sprint 5)
         ),
         chat=ChatAppService(
             sessions, the_clock, bus, allow_loopback_http=settings.web_allow_loopback_http
@@ -284,6 +285,9 @@ def create_app(
         ),
         api=api,
     )
+
+    # A new Gmail or Graph account's calendars are listed when it is added (Sprint 5).
+    bus.subscribe(state.calendar.on_event)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

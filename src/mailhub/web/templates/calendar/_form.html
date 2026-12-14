@@ -18,11 +18,14 @@
     <label>Ends <input type="date" name="end_date" value="{{ v.end_date }}"></label>
     <label x-show="!allDay"{% if v.all_day %} x-cloak{% endif %}>at <input type="time" name="end_time" value="{{ v.end_time }}"></label>
   </div>
+  {% if series %}<p class="muted small" data-cal-occurrence>This event repeats: the change applies to this occurrence only. Change the whole series in {{ provider }}'s own calendar.</p>{% endif %}
+  {% if repeat_editable %}
   <label x-show="target.startsWith('cal:') || {{ 'true' if event_id else 'false' }}">Repeats
     <select name="repeat">
       <option value="">Does not repeat</option>
       {% for r in repeats %}<option value="{{ r }}"{% if r == v.repeat %} selected{% endif %}>{{ r | capitalize }}</option>{% endfor %}
     </select></label>
+  {% endif %}
   <label>Place <input type="text" name="location" value="{{ v.location }}" maxlength="1000"></label>
   <label>Notes <textarea name="description" rows="3">{{ v.description }}</textarea></label>
   <div class="dialog-actions">
