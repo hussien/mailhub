@@ -7,7 +7,10 @@ download. ``?unread=N`` puts "(N)" in the page title like a site showing an unre
 For the mail collector it also has an inbox like Outlook on the web's: ``/mail/inbox`` loads its
 conversations with ``fetch`` from ``/owa/service.svc?action=FindConversation`` (paged, more on
 scrolling the list) and ``/mail/inbox/id/<item id>`` loads one conversation's messages with
-``XMLHttpRequest`` from ``action=GetConversationItems``, both wrapped like Outlook's answers.
+``XMLHttpRequest`` from ``action=GetConversationItems`` (or, with ``server.item_action =
+"GetItem"``, one message from ``action=GetItem``), wrapped like Outlook's answers. Items with
+``attachments`` list them like Outlook (``Attachments``: names, sizes, types and attachment ids;
+the fake has no bytes to give).
 Tests set ``server.conversations``; ``server.mail_mode`` is "json" (like Outlook), "dom" (the
 page shows the same mail without any service.svc call) or "signin" (redirects to a sign-in page
 on another host).
@@ -71,7 +74,7 @@ MAIL_PAGE = """<!doctype html>
 <body><div role="listbox" id="list" aria-label="Message list">{rows}</div>
 <div id="pane">{pane}</div>
 <script>
-const MODE = {mode}, OPEN = {open};
+const MODE = {mode}, OPEN = {open}, ITEM_ACTION = {item_action};
 let next = 0, busy = false;
 function render(convs) {{
   const list = document.getElementById("list");
@@ -101,7 +104,25 @@ function page() {{
     busy = false;
   }});
 }}
+function showItems(items) {{
+  const pane = document.getElementById("pane");
+  pane.textContent = "";
+  for (const item of items) {{
+    const div = document.createElement("div");
+    div.setAttribute("aria-label", "Message body");
+    div.innerHTML = item.UniqueBody.Value;
+    pane.appendChild(div);
+  }}
+}}
+function getItem(id) {{
+  fetch("/owa/service.svc?action=GetItem", {{method: "POST",
+    headers: {{"Content-Type": "application/json; charset=utf-8", "Action": "GetItem"}},
+    body: JSON.stringify({{__type: "GetItemJsonRequest:#Exchange",
+      Body: {{ItemIds: [{{__type: "ItemId:#Exchange", Id: id}}]}}}})}})
+  .then((r) => r.json()).then((data) => showItems(data.Body.ResponseMessages.Items[0].Items));
+}}
 function openItem(id) {{
+  if (ITEM_ACTION === "GetItem") return getItem(id);
   const xhr = new XMLHttpRequest();
   xhr.open("POST", "/owa/service.svc?action=GetConversationItems");
   xhr.setRequestHeader("Content-Type", "application/json");
@@ -205,6 +226,12 @@ class FakeItem:
     html: str
     in_inbox: bool = True
     read: bool = True
+    # Outlook's own attachment entries (FileAttachment, ItemAttachment, ReferenceAttachment)
+    attachments: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def has_attachments(self) -> bool:
+        return any(not a.get("IsInline") for a in self.attachments)
 
 
 @dataclass
@@ -233,12 +260,38 @@ class FakeConversation:
             "ItemIds": [{"__type": "ItemId:#Exchange", "Id": i.id} for i in self.inbox_items],
             "UnreadCount": sum(1 for i in self.inbox_items if not i.read),
             "FlagStatus": "Flagged" if self.flagged else "NotFlagged",
-            "HasAttachments": False,
+            "HasAttachments": any(i.has_attachments for i in self.inbox_items),
             "Preview": "Preview of " + self.items[0].subject,
         }
 
 
+def owa_attachment(
+    att_id: str,
+    name: str,
+    size: int,
+    content_type: str | None,
+    *,
+    kind: str = "FileAttachment",
+    inline: bool = False,
+    content_id: str | None = None,
+) -> dict[str, Any]:
+    """An attachment entry like Outlook's service.svc answers carry it."""
+    out: dict[str, Any] = {
+        "__type": f"{kind}:#Exchange",
+        "AttachmentId": {"__type": "AttachmentId:#Exchange", "Id": att_id},
+        "Name": name,
+        "Size": size,
+        "IsInline": inline,
+    }
+    if content_type is not None:
+        out["ContentType"] = content_type
+    if content_id is not None:
+        out["ContentId"] = content_id
+    return out
+
+
 def owa_item(conv: FakeConversation, item: FakeItem) -> dict[str, Any]:
+    extra: dict[str, Any] = {"Attachments": item.attachments} if item.attachments else {}
     return {
         "__type": "Message:#Exchange",
         "ItemId": {"Id": item.id, "ChangeKey": "CQAAAB"},
@@ -250,9 +303,10 @@ def owa_item(conv: FakeConversation, item: FakeItem) -> dict[str, Any]:
         "DateTimeReceived": item.date,
         "DateTimeSent": item.date,
         "IsRead": item.read,
-        "HasAttachments": False,
+        "HasAttachments": item.has_attachments,
         "Preview": item.html[:40],
         "UniqueBody": {"BodyType": "HTML", "Value": item.html},
+        **extra,
     }
 
 
@@ -364,7 +418,17 @@ def sample_mailbox() -> list[FakeConversation]:
         FakeConversation(
             "CONV3",
             [FakeItem("ITEM3", "Library hours", "Carol", "carol@uni.example",
-                      "2026-12-01T08:00:00Z", "<p>Open late.</p>")],
+                      "2026-12-01T08:00:00Z", "<p>Open late.</p>",
+                      attachments=[
+                          owa_attachment("ATT3a=", "hours-december.pdf", 48213,
+                                         "application/pdf"),
+                          owa_attachment("ATT3b=", "image001.png", 912, "image/png",
+                                         inline=True, content_id="image001.png@01DB"),
+                          owa_attachment("ATT3c=", "Forwarded note", 3100, None,
+                                         kind="ItemAttachment"),
+                          owa_attachment("ATT3d=", "Floor plan.docx", 0, None,
+                                         kind="ReferenceAttachment"),
+                      ])],
         ),
     ]  # fmt: skip
 
@@ -437,7 +501,11 @@ class _Handler(BaseHTTPRequestHandler):
                 pane = f'<div aria-label="Message body">{found[1].html}</div>'
             open_id = None  # the page does not ask service.svc for it
         body = MAIL_PAGE.format(
-            rows=rows, pane=pane, mode=json.dumps(srv.mail_mode), open=json.dumps(open_id)
+            rows=rows,
+            pane=pane,
+            mode=json.dumps(srv.mail_mode),
+            open=json.dumps(open_id),
+            item_action=json.dumps(srv.item_action),
         )
         self._send(200, body.encode(), "text/html; charset=utf-8", extra)
 
@@ -506,6 +574,17 @@ class _Handler(BaseHTTPRequestHandler):
             answer = {"Header": {}, "Body": {"Items": items}}
             self._send(200, json.dumps(answer).encode(), "application/json; charset=utf-8", {})
             return
+        elif action == "GetItem":
+            ids = request.get("Body", {}).get("ItemIds", [])
+            found_items = [srv.find(str(i.get("Id", "")), items_only=True) for i in ids]
+            if not ids or any(f is None for f in found_items):
+                self._send(404, b"not found", "text/plain", {})
+                return
+            item = {
+                "__type": "GetItemResponseMessage:#Exchange",
+                "ResponseClass": "Success",
+                "Items": [owa_item(c, i) for c, i in (f for f in found_items if f)],
+            }
         elif action == "GetConversationItems":
             found = srv.find(str(request.get("Body", {}).get("ItemId", "")))
             if found is None:
@@ -584,6 +663,8 @@ class FakeOutlookServer(ThreadingHTTPServer):
         self.mail_mode = "json"
         self.page_size = 25
         self.items_from_page = False  # opened messages shown without GetConversationItems
+        # How an opened message loads: "GetConversationItems" (its conversation) or "GetItem"
+        self.item_action = "GetConversationItems"
         self.list_item_ids = True  # False: like Outlook's list, no ItemIds (open by conversation)
         self.today = date.today()  # the month the calendar opens at (the collector's clock)
         self.events: list[dict[str, Any]] = sample_events(self.today)  # GetCalendarView items

@@ -157,6 +157,56 @@
     return { type: html ? "html" : "text", content: b.Value };
   }
 
+  // An item's attachments as its answer lists them (no bytes: the id is Outlook's own, kept to
+  // open it there). Outlook's service.svc says {"__type": "FileAttachment:#Exchange", Name, Size,
+  // ContentType, IsInline, ContentId, AttachmentId: {Id}} (also ItemAttachment and
+  // ReferenceAttachment); GraphQL answers say name, size, contentType, isInline, id, sometimes
+  // as a connection ({nodes} or {edges: [{node}]}). undefined when the answer lists none.
+  const MAX_ATTACHMENTS = 50;
+  const MAX_ATTACHMENT_NAME = 500;
+
+  function attachmentList(v) {
+    if (Array.isArray(v)) return v;
+    if (!v || typeof v !== "object") return null;
+    for (const k of ["nodes", "edges", "value", "items"]) {
+      if (Array.isArray(v[k])) return v[k].map((e) => (e && typeof e === "object" && e.node) || e);
+    }
+    return null;
+  }
+
+  function attachment(a) {
+    if (!a || typeof a !== "object") return null;
+    const type = (str(a.__type) || "") + " " + (str(a["@odata.type"]) || "") + " " + (str(a.__typename) || "");
+    const name = str(pick(a, "Name", "FileName", "DisplayName")) || "";
+    const rawId = pick(a, "AttachmentId", "Id");
+    const ref = typeof rawId === "string" ? rawId : id(rawId) || str(rawId && rawId.id);
+    if (!name && !ref) return null;
+    let ctype = str(pick(a, "ContentType", "MimeType"));
+    if (!ctype) ctype = /ItemAttachment/i.test(type) ? "message/rfc822" : "application/octet-stream";
+    const size = Number(pick(a, "Size"));
+    const cid = str(pick(a, "ContentId"));
+    return {
+      name: name.slice(0, MAX_ATTACHMENT_NAME),
+      size: Number.isFinite(size) && size >= 0 ? Math.floor(size) : 0,
+      content_type: ctype.slice(0, 200),
+      inline: pick(a, "IsInline", "Inline") === true,
+      content_id: cid ? cid.slice(0, 500) : null,
+      ref: ref && ref.length <= 1000 ? ref : null,
+    };
+  }
+
+  function attachments(o) {
+    const list = attachmentList(pick(o, "Attachments"));
+    if (!list) return undefined;
+    const out = [];
+    for (const a of list) {
+      if (out.length >= MAX_ATTACHMENTS) break;
+      const x = attachment(a);
+      if (x) out.push(x);
+    }
+    return out;
+  }
+
   function asItem(o) {
     const itemId = id(o.ItemId);
     if (!itemId) return null;
@@ -179,6 +229,7 @@
       is_flagged: !!(o.Flag && o.Flag.FlagStatus === "Flagged"),
       has_attachments: o.HasAttachments === true,
       body: body(o.UniqueBody) || body(o.NewBodyContent) || body(o.Body),
+      attachments: attachments(o),
     };
   }
 
