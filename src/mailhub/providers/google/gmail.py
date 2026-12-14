@@ -9,7 +9,9 @@ Folders are Gmail labels:
 * one virtual folder, remote id ``ARCHIVE`` (role archive): mail that is in none of INBOX,
   SENT, DRAFT, TRASH, SPAM (what Gmail's Archive button leaves behind). Gmail has no archive
   label, but MailActions archives by moving to the folder with role "archive": moving there
-  removes the source label (INBOX), moving out of it adds the target label.
+  removes the source label (INBOX), moving out of it adds the target label. Like Gmail's All
+  Mail, it also shows archived mail that has user labels, so such a message is stored once
+  per folder it shows in (as with Gmail over IMAP).
 
 A message is in a label folder while it has that label and is not in Trash or Spam (Gmail
 hides trashed and spam mail from every other label). Remote ids are Gmail message ids, the

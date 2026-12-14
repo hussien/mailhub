@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from mailhub.clock import Clock
 from mailhub.domain.errors import ValidationError
 from mailhub.domain.google import CLIENT_SECRET_REF, ENV_CLIENT_SECRET
 from mailhub.domain.oauth import BearerTokens
@@ -28,6 +29,7 @@ class ApiProviders:
         # None in production; tests (and the E2E harness) route every API call to a fake.
         self.transport = transport
         self.google_env_secret = os.environ.get(ENV_CLIENT_SECRET, "")  # MAILHUB_GOOGLE_...
+        self.clock: Clock | None = None  # the app's clock (token expiry); set by the app
 
     def tokens(
         self, kind: AccountKind, config: dict[str, Any], secret: str, ref: str | None
@@ -43,7 +45,12 @@ class ApiProviders:
         save = persist if ref is not None else None
         if kind is AccountKind.GMAIL:
             return google.google_tokens(
-                config, secret, save, self.transport, client_secret=self.google_client_secret()
+                config,
+                secret,
+                save,
+                self.transport,
+                client_secret=self.google_client_secret(),
+                clock=self.clock,
             )
         if kind is AccountKind.GRAPH:
             return graph.graph_tokens(config, secret, save, self.transport)

@@ -13,6 +13,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 import uvicorn
@@ -50,11 +51,21 @@ def greenmail() -> Iterator[GreenMail]:
 
 
 @pytest.fixture
-def live_app(tmp_path: Path) -> Iterator[LiveApp]:
+def live_app_options() -> dict[str, Any]:
+    """Extra ``create_app`` keyword arguments; a test module overrides this fixture (e.g.
+    ``http_transport`` to route Gmail API calls to a fake)."""
+    return {}
+
+
+@pytest.fixture
+def live_app(tmp_path: Path, live_app_options: dict[str, Any]) -> Iterator[LiveApp]:
     port = _free_port()
     settings = Settings(data_dir=tmp_path / "data", port=port)
     app = create_app(
-        settings, secret_store=EncryptedFileSecretStore(tmp_path / "secrets"), session_token=TOKEN
+        settings,
+        secret_store=EncryptedFileSecretStore(tmp_path / "secrets"),
+        session_token=TOKEN,
+        **live_app_options,
     )
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)

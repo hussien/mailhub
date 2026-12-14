@@ -48,7 +48,7 @@ from mailhub.services.activity import ActivityLog
 from mailhub.services.attachments import AttachmentService, AutoPrefetch
 from mailhub.services.calendar import CalendarService, Fetch, fetch_feed
 from mailhub.services.chat_apps import ChatAppService
-from mailhub.services.google import GoogleSignIn
+from mailhub.services.google import GoogleOAuthLike, GoogleSignIn
 from mailhub.services.mail_actions import MailActions
 from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
 from mailhub.services.reader import ReaderService
@@ -151,6 +151,7 @@ def create_app(
     microsoft_servers: MicrosoftServers = OFFICE365,
     calendar_fetch: Fetch | None = None,
     http_transport: httpx.AsyncBaseTransport | None = None,
+    google_oauth: GoogleOAuthLike | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     settings.ensure_dirs()
@@ -289,12 +290,14 @@ def create_app(
         api=api,
     )
     # Sign in with Google (Gmail API + Google Calendar). Token exchanges use the same injected
-    # transport as the API calls, so tests reach the fake Google.
+    # transport as the API calls, so tests reach the fake Google; ``google_oauth`` replaces the
+    # client (the E2E test points its consent page at a local fake).
     api.google_env_secret = settings.google_client_secret
+    api.clock = the_clock
     state.google = GoogleSignIn(
         sessions,
         accounts,
-        GoogleOAuth(sync_transport(http_transport), clock=the_clock),
+        google_oauth or GoogleOAuth(sync_transport(http_transport), clock=the_clock),
         secret_store,
         the_clock,
         port=settings.port,
