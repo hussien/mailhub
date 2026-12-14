@@ -225,3 +225,25 @@ def test_t_web_56_switch_off_removes_attachment_rows(app: Any, browser: TestClie
     app.state.mh.web_mail.set_enabled(wid, False)
     with app.state.mh.sessions() as s:
         assert s.scalars(select(Attachment).where(Attachment.account_id == wid)).all() == []
+
+
+def test_t_srch_04_attachment_type_finds_copies_listed_without_text(
+    app: Any, browser: TestClient
+) -> None:
+    """A conversation row whose files are known but whose text is not collected yet has no
+    cached body: the attachment type filter reads the attachment table for it."""
+    wid = _web(browser, app)
+    post(
+        _api(app),
+        wid,
+        [conv("c9", "Budget", "2026-03-04T10:00:00Z", attachments=[SHEET])],
+    )
+    (row,) = rows(app, wid)
+    assert body_list(app, row.id) == []
+    for params, want in (
+        ({"attachment_type": "spreadsheet"}, [row.id]),
+        ({"attachment_type": "pdf"}, []),  # its files are known: no "might have" guess
+    ):
+        r = browser.get("/api/v1/search", params={"accounts": str(wid), **params})
+        assert r.status_code == 200, r.text
+        assert [h["id"] for h in r.json()["items"]] == want, params
