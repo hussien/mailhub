@@ -48,8 +48,8 @@ from mailhub.services.activity import ActivityLog
 from mailhub.services.attachments import AttachmentService, AutoPrefetch
 from mailhub.services.calendar import CalendarService, Fetch, fetch_feed
 from mailhub.services.chat_apps import ChatAppService
-from mailhub.services.inbox_tabs import KindsBackfill
 from mailhub.services.google import GoogleOAuthLike, GoogleSignIn
+from mailhub.services.inbox_tabs import KindsBackfill
 from mailhub.services.mail_actions import MailActions
 from mailhub.services.microsoft import MicrosoftSignIn, OAuthClient
 from mailhub.services.reader import ReaderService

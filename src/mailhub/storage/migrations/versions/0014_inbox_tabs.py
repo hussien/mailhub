@@ -1,21 +1,47 @@
 """inbox tabs: marketing mail and meeting invitations on each message row
 
-Revision ID: 0013
-Revises: 0012
+Revision ID: 0014
+Revises: 0013
+
+For a short time on 2026-12-14 main held this migration as a second "0013", next to
+``0013_api_calendars``. A database stamped "0013" may therefore have run either of them, so
+both steps here look at the schema first: the message columns are added only when missing,
+and the calendar columns of ``0013_api_calendars`` are added when that one never ran.
 """
 
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path
+
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0013"
-down_revision = "0012"
+revision = "0014"
+down_revision = "0013"
 branch_labels = None
 depends_on = None
 
 
+def _columns(table: str) -> set[str]:
+    return {c["name"] for c in sa.inspect(op.get_bind()).get_columns(table)}
+
+
+def _api_calendars_if_missing() -> None:
+    if "remote_id" in _columns("calendar"):
+        return
+    path = Path(__file__).with_name("0013_api_calendars.py")
+    spec = importlib.util.spec_from_file_location("mailhub_migration_0013_api_calendars", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.upgrade()
+
+
 def upgrade() -> None:
+    _api_calendars_if_missing()
+    if "is_ad" in _columns("message"):
+        return  # ran before as the inbox tabs' "0013"
     # Plain ADD COLUMN, not a batch copy of ``message``: dropping the old table would take its
     # ON DELETE CASCADE children (bodies, tags, attachments) with it.
     op.add_column(

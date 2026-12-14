@@ -462,7 +462,7 @@ def test_t_tab_10_migration(tmp_path: Path) -> None:
         cfg = alembic_config(str(engine.url))
         with engine.begin() as conn:
             cfg.attributes["connection"] = conn
-            command.downgrade(cfg, "0012")
+            command.downgrade(cfg, "0013")
         migrate(engine)
         with sessions() as s:
             got = [
@@ -472,5 +472,72 @@ def test_t_tab_10_migration(tmp_path: Path) -> None:
             ]
             assert s.scalar(select(Attachment.id)) is not None  # children kept
         assert got == [(False, True, False), (False, False, False), (False, False, True)]
+    finally:
+        engine.dispose()
+
+
+def _db_at_0012(tmp_path: Path) -> Any:
+    settings = Settings(data_dir=tmp_path / "data")
+    settings.ensure_dirs()
+    engine = make_engine(settings.db_url)
+    cfg = alembic_config(str(engine.url))
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0012")
+    return engine, cfg
+
+
+@pytest.mark.parametrize("ran", ["api_calendars", "inbox_tabs"])
+def test_t_tab_10_database_stamped_0013_by_either_migration(tmp_path: Path, ran: str) -> None:
+    """For a while main had two migrations numbered 0013. A database stamped 0013 by either
+    of them upgrades to the head with both changes."""
+    engine, cfg = _db_at_0012(tmp_path)
+    try:
+        with engine.begin() as conn:
+            cfg.attributes["connection"] = conn
+            if ran == "api_calendars":
+                command.upgrade(cfg, "0013")
+            else:  # the old inbox tabs "0013": its columns, then the stamp
+                for col in ("is_ad", "is_meeting", "kinds_checked"):
+                    conn.exec_driver_sql(
+                        f"ALTER TABLE message ADD COLUMN {col} BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                conn.exec_driver_sql("UPDATE alembic_version SET version_num = '0013'")
+        migrate(engine)
+        with engine.connect() as conn:
+            msg = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(message)")}
+            cal = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(calendar)")}
+            ev = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(calendar_event)")}
+            version = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
+        assert {"is_ad", "is_meeting", "kinds_checked"} <= msg
+        assert {"remote_id", "can_write", "is_primary", "sync_token", "window_end"} <= cal
+        assert {"remote_id", "etag", "series_id"} <= ev
+        assert version == "0014"
+    finally:
+        engine.dispose()
+
+
+def test_t_tab_10_api_calendars_migration_keeps_events(tmp_path: Path) -> None:
+    """0013 adds calendar columns in place: copying the table used to delete every event
+    through ON DELETE CASCADE."""
+    engine, cfg = _db_at_0012(tmp_path)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "INSERT INTO calendar (id, source, name, shown, created_at) "
+                "VALUES (1, 'local', 'Mine', 1, '2026-01-01 00:00:00')"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO calendar_event (calendar_id, uid, recurrence_id, summary, location,"
+                ' description, start, "end", all_day, cancelled, organizer, updated_at) VALUES'
+                " (1, 'u1', '', 'Dentist', '', '', '2026-01-02 10:00:00', '2026-01-02 11:00:00',"
+                " 0, 0, '', '2026-01-01 00:00:00')"
+            )
+        migrate(engine)
+        with engine.begin() as conn:
+            assert conn.exec_driver_sql("SELECT summary FROM calendar_event").scalar() == "Dentist"
+            cfg.attributes["connection"] = conn
+            command.downgrade(cfg, "0012")
+            assert conn.exec_driver_sql("SELECT count(*) FROM calendar_event").scalar() == 1
     finally:
         engine.dispose()

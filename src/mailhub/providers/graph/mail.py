@@ -157,6 +157,17 @@ def stand_in_message_id(remote_id: str) -> str:
     return f"<graph.{digest}@graph.mailhub>"
 
 
+MEETING_TYPES = ("meetingRequest", "meetingCancelled")
+
+
+def is_meeting_item(item: dict[str, Any]) -> bool:
+    """A meeting invitation or cancellation (an ``eventMessage``), not an answer to one."""
+    kind = item.get("meetingMessageType")
+    if kind:
+        return kind in MEETING_TYPES
+    return str(item.get("@odata.type") or "").endswith(("eventMessageRequest", "eventMessage"))
+
+
 def synthesize_headers(item: dict[str, Any]) -> bytes:
     """RFC 5322 header bytes for a delta item: what ``parse_message(headers_only=True)`` needs
     (From, To, Cc, Subject, Date, Message-ID), and ``Content-Type: multipart/mixed`` when the
@@ -178,6 +189,8 @@ def synthesize_headers(item: dict[str, Any]) -> bytes:
     mid = _clean(item.get("internetMessageId")) or stand_in_message_id(str(item.get("id", "")))
     lines.append(f"Message-ID: {mid}")
     lines.append("MIME-Version: 1.0")
+    if is_meeting_item(item):  # the inbox tabs' Meetings tab reads Exchange's own marker
+        lines.append("Content-Class: urn:content-classes:calendarmessage")
     if item.get("hasAttachments"):
         lines.append('Content-Type: multipart/mixed; boundary="graph-synthesized"')
     else:
