@@ -428,3 +428,22 @@ class CalendarEvent(Base):
         UniqueConstraint("calendar_id", "uid", "recurrence_id", name="uq_event_uid"),
         Index("ix_event_range", "calendar_id", "start", "end"),
     )
+
+
+class ChatApp(Base):
+    """A chat or meeting app in the Chats tab (Teams, Zoom, Meet or any other web app). Not
+    account data: it holds no mail and no secret (the site signs in in its own profile)."""
+
+    __tablename__ = "chat_app"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    preset: Mapped[str] = mapped_column(String(20))  # teams, zoom, meet or custom
+    name: Mapped[str] = mapped_column(String(60))
+    url: Mapped[str] = mapped_column(String(2000))
+    color: Mapped[str] = mapped_column(String(7))
+    # The app's own picture, a checked data: URL (PNG, JPEG, GIF or WebP); None: built-in icon
+    # or the app's initials.
+    icon: Mapped[str | None] = mapped_column(Text, nullable=True)
+    notifications: Mapped[bool] = mapped_column(Boolean, default=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())

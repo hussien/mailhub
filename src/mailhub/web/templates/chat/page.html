@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ a.name }} · MailHub{% endblock %}
+{% block sidebar %}{% include "chat/_sidebar.html" %}{% endblock %}
+{% block main %}
+{# The desktop window lays the app's own browser view exactly over this slot. In a normal
+   browser the card below is shown: the app works there too, in its own tab. #}
+<section id="chat-app" class="web-slot chat-slot" data-chat-app="{{ a.id }}" aria-label="{{ a.name }}">
+  <span hidden hx-post="/ui/chat/{{ a.id }}/opened" hx-trigger="load" hx-swap="none"></span>
+  <div class="web-fallback" data-web-fallback>
+    <header class="web-head">
+      {% from "chat/_icon.html" import chat_icon %}{{ chat_icon(a, 32) }}
+      <h1>{{ a.name }}</h1>
+    </header>
+    <p>{{ a.name }} opens right here inside MailHub's desktop window, signed in on its own.
+      Start MailHub with <code>uv run mailhub --window</code>.</p>
+    <p>In this browser, open it in its own tab:</p>
+    <p><a class="button primary" data-chat-open href="{{ a.url }}" target="_blank"
+          rel="noopener noreferrer">Open {{ a.name }} in a new tab</a></p>
+    <p class="muted small">MailHub never sees the app's password: the app signs in inside its own
+      browser profile in the desktop window. Calls can use the camera, microphone and screen
+      sharing after you allow them once.</p>
+  </div>
+  <p class="web-desktop-loading muted" aria-hidden="true">Opening {{ a.name }}…</p>
+</section>
+{% endblock %}

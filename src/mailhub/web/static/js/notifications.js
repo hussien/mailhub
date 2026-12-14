@@ -73,9 +73,34 @@
     }
   }
 
+  // Chat apps (Teams, Zoom, Meet...): the same, with their own badges and pages.
+  function chatEvent(msg) {
+    let d;
+    try { d = JSON.parse(msg.data); } catch (_) { return; }
+    const id = Number(d.app_id);
+    if (!Number.isInteger(id)) return;
+    const unread = Number(d.unread) || 0;
+    document.querySelectorAll(`[data-chat-unread-for="${id}"]`).forEach((el) => {
+      el.textContent = unread > 0 ? String(unread) : "";
+      el.dataset.count = String(unread);
+    });
+    if (msg.type === "chat.notification" && d.notify && canNotify()) {
+      const title = d.title ? `${d.name}: ${d.title}` : `New in ${d.name}`;
+      try {
+        const n = new window.Notification(title, { body: d.body || "", tag: `mailhub-chat-${id}` });
+        n.onclick = () => { window.focus(); window.location.assign(`/ui/chat/${id}`); };
+      } catch (_) { /* see notify() */ }
+    }
+  }
+
   document.addEventListener("htmx:sseMessage", (e) => {
     const msg = e.detail;
     if (!msg || seen.has(msg)) return;
+    if (msg.type === "chat.notification" || msg.type === "chat.unread") {
+      seen.add(msg);
+      chatEvent(msg);
+      return;
+    }
     if (msg.type === "web.notification" || msg.type === "web.unread") {
       seen.add(msg);
       webEvent(msg);
@@ -101,7 +126,10 @@
     if (window.htmx && document.body.hasAttribute("sse-connect")) {
       const watch = document.createElement("span");
       watch.hidden = true;
-      watch.setAttribute("hx-trigger", "sse:mail.changed, sse:web.notification, sse:web.unread");
+      watch.setAttribute(
+        "hx-trigger",
+        "sse:mail.changed, sse:web.notification, sse:web.unread, sse:chat.notification, sse:chat.unread",
+      );
       watch.dataset.mailWatch = "";
       document.body.appendChild(watch);
       window.htmx.process(watch);

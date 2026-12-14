@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Microsoft Teams">
+  <rect width="64" height="64" rx="14" fill="#5b5fc7"/>
+  <circle cx="46" cy="19" r="7" fill="#c5c7f5"/>
+  <rect x="37" y="28" width="19" height="22" rx="7" fill="#c5c7f5"/>
+  <rect x="8" y="14" width="34" height="34" rx="5" fill="#ffffff"/>
+  <path d="M15 21h20v6h-7v15h-6V27h-7z" fill="#5b5fc7"/>
+</svg>

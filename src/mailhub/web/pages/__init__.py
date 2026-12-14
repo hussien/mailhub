@@ -9,6 +9,7 @@ from mailhub.web.pages import (
     accounts,
     attachments,
     calendar,
+    chat,
     compose,
     events,
     inbox,
@@ -35,4 +36,5 @@ router.include_router(safety.router)
 router.include_router(web_accounts.router)
 router.include_router(about.router)
 router.include_router(calendar.router)
+router.include_router(chat.router)
 router.include_router(attachments.router)

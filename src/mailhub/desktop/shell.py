@@ -83,9 +83,11 @@ from mailhub.domain.web_accounts import (
 from mailhub.domain.web_mail import calendar_compose_prefix, collect_base
 from mailhub.events import Event, EventBus
 from mailhub.services.accounts import AccountService
+from mailhub.services.chat_apps import ChatAppService
 from mailhub.services.web_accounts import WebAccountService
 
 if TYPE_CHECKING:
+    from mailhub.desktop.chat import AskPermission, ChatAppView, ChooseShare
     from mailhub.desktop.collector import CollectorTimings, Poster, WebCollector
 
 log = logging.getLogger(__name__)
@@ -473,6 +475,7 @@ class DesktopShell(QMainWindow):
         profiles_root: Path,
         poster: Poster | None = None,
         collector_timings: CollectorTimings | None = None,
+        chat: ChatAppService | None = None,
     ) -> None:
         super().__init__()
         self.setWindowTitle("MailHub")
@@ -497,6 +500,15 @@ class DesktopShell(QMainWindow):
         self.external_opened: list[str] = []
         self.choose_save_path: Callable[[str, str], str | None] = self._ask_save_path
         self.open_external: Callable[[QUrl], None] = self._open_external
+        # Chat apps (the Chats tab): Teams, Zoom, Meet and the user's own.
+        from mailhub.desktop.chat import ask_permission_dialog, choose_share_dialog
+
+        self._chat = chat
+        self.chat_root = data_dir / "desktop" / "chat"
+        self.chat_apps: dict[int, ChatAppView] = {}
+        self.current_chat: int | None = None
+        self.ask_permission: AskPermission = ask_permission_dialog(self)
+        self.choose_share: ChooseShare = choose_share_dialog(self)
 
         self.container = QWidget(self)
         self.setCentralWidget(self.container)
@@ -536,6 +548,10 @@ class DesktopShell(QMainWindow):
         self._last_notification: QWebEngineNotification | None = None
 
         self._prune_profiles()
+        if chat is not None:
+            from mailhub.desktop.chat import prune_profiles
+
+            prune_profiles(self.chat_root, {a.id for a in chat.list()})
         accounts.desktop_attached = True
         self._busEvent.connect(self._on_bus)
         self._unsubscribe = bus.subscribe(self._bus_listener)
@@ -598,9 +614,12 @@ class DesktopShell(QMainWindow):
     def _on_slot(self, payload: str) -> None:
         try:
             msg = json.loads(payload)
+            if msg.get("chat") is not None:
+                self._show_chat(int(msg["chat"]), msg)
+                return
             account = msg.get("account")
             account_id = int(account) if account is not None else None
-        except (ValueError, TypeError, AttributeError):
+        except (ValueError, TypeError, AttributeError, KeyError):
             return
         if account_id is None:
             self._hide_all()
@@ -612,24 +631,65 @@ class DesktopShell(QMainWindow):
         for other in self.accounts.values():
             if other is not av:
                 other.view.hide()
-        z = self.view.zoomFactor()
-        top_left = self.view.mapTo(self.container, self.view.rect().topLeft())
-        rect = QRect(
-            top_left.x() + round(float(msg["x"]) * z),
-            top_left.y() + round(float(msg["y"]) * z),
-            round(float(msg["w"]) * z),
-            round(float(msg["h"]) * z),
-        )
-        av.view.setGeometry(rect)
+        for chat in self.chat_apps.values():
+            chat.view.hide()
+        self.current_chat = None
+        av.view.setGeometry(self._slot_rect(msg))
         av.view.show()
         av.view.raise_()
         self.current = account_id
         av.open_message(msg.get("open"))
 
+    def _slot_rect(self, msg: dict[str, Any]) -> QRect:
+        z = self.view.zoomFactor()
+        top_left = self.view.mapTo(self.container, self.view.rect().topLeft())
+        return QRect(
+            top_left.x() + round(float(msg["x"]) * z),
+            top_left.y() + round(float(msg["y"]) * z),
+            round(float(msg["w"]) * z),
+            round(float(msg["h"]) * z),
+        )
+
+    def chat_view(self, app_id: int) -> ChatAppView | None:
+        """The chat app's browser view, created on first use (None if there is no such app)."""
+        if app_id in self.chat_apps:
+            return self.chat_apps[app_id]
+        if self._chat is None:
+            return None
+        try:
+            a = self._chat.get(app_id)
+        except Exception:
+            return None
+        from mailhub.desktop.chat import ChatAppView
+
+        view = ChatAppView(self, app_id, a.name, a.url, a.preset, self.chat_root)
+        self.chat_apps[app_id] = view
+        return view
+
+    def _show_chat(self, app_id: int, msg: dict[str, Any]) -> None:
+        chat = self.chat_view(app_id)
+        if chat is None:
+            self._hide_all()
+            return
+        rect = self._slot_rect(msg)
+        for av in self.accounts.values():
+            av.view.hide()
+        for other in self.chat_apps.values():
+            if other is not chat:
+                other.view.hide()
+        self.current = None
+        chat.view.setGeometry(rect)
+        chat.view.show()
+        chat.view.raise_()
+        self.current_chat = app_id
+
     def _hide_all(self) -> None:
         for av in self.accounts.values():
             av.view.hide()
+        for chat in self.chat_apps.values():
+            chat.view.hide()  # still loaded: a call goes on while another page is shown
         self.current = None
+        self.current_chat = None
 
     # -- notifications -----------------------------------------------------------------------------
 
@@ -722,12 +782,17 @@ class DesktopShell(QMainWindow):
         elif event.kind == "web.refresh":
             aid = event.data.get("account_id")
             self._busEvent.emit(event.kind, aid if isinstance(aid, int) else None)
-        elif event.kind == "web.fetch" and isinstance(event.data.get("account_id"), int):
+        elif (event.kind == "web.fetch" and isinstance(event.data.get("account_id"), int)) or (
+            event.kind == "chat.apps" and isinstance(event.data.get("app_id"), int)
+        ):
             self._busEvent.emit(event.kind, dict(event.data))
 
     @Slot(str, object)
     def _on_bus(self, kind: str, account_id: Any) -> None:
         if self._closing:
+            return
+        if kind == "chat.apps" and isinstance(account_id, dict):
+            self._chat_changed(int(account_id["app_id"]), bool(account_id.get("removed")))
             return
         if kind == "web.fetch" and isinstance(account_id, dict):
             # The reader opened a copy whose text is not here: get that message now.
@@ -741,6 +806,27 @@ class DesktopShell(QMainWindow):
             self.fetch_collect_targets()
         elif kind == "web.refresh":
             self.refresh_collection(account_id)
+
+    def _chat_changed(self, app_id: int, removed: bool) -> None:
+        """An app was changed (a new address loads now) or removed (its view and its browser
+        profile, with its sign-in, are deleted)."""
+        view = self.chat_apps.get(app_id)
+        if removed:
+            if view is not None:
+                self.chat_apps.pop(app_id)
+                if self.current_chat == app_id:
+                    self.current_chat = None
+                view.close(delete_profile=True)
+            else:
+                shutil.rmtree(self.chat_root / str(app_id), ignore_errors=True)
+            return
+        if view is None or self._chat is None:
+            return
+        try:
+            a = self._chat.get(app_id)
+        except Exception:
+            return
+        view.set_url(a.name, a.url, a.preset)
 
     def drop_account(self, account_id: int) -> None:
         """Close a removed account's views and delete its browser profile from disk."""
@@ -765,6 +851,9 @@ class DesktopShell(QMainWindow):
         for av in self.accounts.values():
             av.close()
         self.accounts.clear()
+        for chat in self.chat_apps.values():
+            chat.close()
+        self.chat_apps.clear()
         _delete_now(self.page, self.view)
         _delete_now(self.app_profile)
         if self.tray is not None:
@@ -775,4 +864,7 @@ class DesktopShell(QMainWindow):
         for av in self.accounts.values():
             for w in list(av.popups):
                 w.close()
+        for chat in self.chat_apps.values():
+            for p in list(chat.popups):
+                p.close()
         super().closeEvent(event)

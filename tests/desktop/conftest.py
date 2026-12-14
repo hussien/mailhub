@@ -19,7 +19,11 @@ from typing import Any
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox --disable-gpu")
+# A fake camera and microphone, so chat apps' calls can be tested (the permission is still asked).
+os.environ.setdefault(
+    "QTWEBENGINE_CHROMIUM_FLAGS",
+    "--no-sandbox --disable-gpu --use-fake-device-for-media-stream",
+)
 os.environ.setdefault("QT_LOGGING_RULES", "qt.webenginecontext.debug=false;qt.rhi.*=false")
 
 if os.environ.get("MAILHUB_REQUIRE_DESKTOP") == "1":  # the CI desktop job: never skip
@@ -40,6 +44,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWebEngineCore import QWebEnginePage
 
 from mailhub.config import Settings
+from mailhub.desktop.chat import ChatAppView
 from mailhub.desktop.server import ServerThread
 from mailhub.desktop.shell import DesktopShell, WebAccountView
 from mailhub.security.secrets import EncryptedFileSecretStore
@@ -125,6 +130,7 @@ class Desktop:
             bus=self.state.bus,
             data_dir=self.settings.data_dir,
             profiles_root=self.settings.web_profiles_dir,
+            chat=self.state.chat,
             **shell_kw,
         )
         shell.resize(width, height)
@@ -174,6 +180,33 @@ class Desktop:
             "the fake site in the overlay",
         )
         return av
+
+    def add_chat(self, name: str, query: str = "") -> int:
+        return int(self.state.chat.add(name=name, url=f"{self.fake.base_url}/mail/{query}"))
+
+    def click_chat(self, app_id: int) -> ChatAppView:
+        """Open the Chats tab's app from the left pane, and wait for its site in the overlay."""
+        if not run_js(self.win.page, f"!!document.querySelector('[data-chat-link=\"{app_id}\"]')"):
+            self.loads.clear()
+            self.win.view.load(QUrl(f"{self.base_url}/ui/chat/{app_id}"))
+            wait_until(lambda: self.loads and self.loads[-1], 20, "the chat page")
+        else:
+            self.loads.clear()
+            run_js(
+                self.win.page, f"document.querySelector('[data-chat-link=\"{app_id}\"]').click()"
+            )
+        wait_until(lambda: self.win.current_chat == app_id, 20, "the chat app overlay")
+        view = self.win.chat_apps[app_id]
+        wait_until(
+            lambda: (
+                view.page.url().toString().startswith(self.fake.base_url)
+                and not view.page.isLoading()
+                and run_js(view.page, "document.readyState") == "complete"
+            ),
+            20,
+            "the fake site in the chat overlay",
+        )
+        return view
 
     def go(self, path: str) -> None:
         self.loads.clear()

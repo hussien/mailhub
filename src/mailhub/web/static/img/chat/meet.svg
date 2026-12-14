@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Google Meet">
+  <rect width="64" height="64" rx="14" fill="#ffffff" stroke="#dadce0" stroke-width="2"/>
+  <path d="M10 24l8-8h20a4 4 0 0 1 4 4v24a4 4 0 0 1-4 4H14a4 4 0 0 1-4-4z" fill="#00897b"/>
+  <path d="M10 24h8v-8z" fill="#ea4335"/>
+  <path d="M10 40v4a4 4 0 0 0 4 4h4v-8z" fill="#1e88e5"/>
+  <path d="M42 26l12-9v30l-12-9z" fill="#fbbc04"/>
+  <rect x="18" y="24" width="16" height="16" rx="3" fill="#ffffff"/>
+</svg>

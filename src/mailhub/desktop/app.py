@@ -79,6 +79,7 @@ def run_window(settings: Settings, *, open_path: str = "/", show_splash: bool = 
         bus=state.bus,
         data_dir=settings.data_dir,
         profiles_root=settings.web_profiles_dir,
+        chat=state.chat,
     )
     shell.open_launch(open_path)
     if splash is None:

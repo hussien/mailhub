@@ -75,6 +75,15 @@ filterwarnings = [
 [tool.coverage.run]
 source = ["mailhub"]
 branch = true
+# Qt-only modules of the desktop window: they need PySide6 and a display, so the main test job
+# cannot run them; the desktop CI job (pytest -m desktop) tests them in a real Qt window.
+omit = [
+    "*/mailhub/desktop/chat.py",
+    "*/mailhub/desktop/collector.py",
+    "*/mailhub/desktop/server.py",
+    "*/mailhub/desktop/shell.py",
+    "*/mailhub/desktop/splash.py",
+]
 
 [tool.ruff]
 line-length = 100
