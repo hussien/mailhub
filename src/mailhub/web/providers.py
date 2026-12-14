@@ -5,11 +5,13 @@ these callables in.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import httpx
 
 from mailhub.domain.errors import ValidationError
+from mailhub.domain.google import CLIENT_SECRET_REF, ENV_CLIENT_SECRET
 from mailhub.domain.oauth import BearerTokens
 from mailhub.providers.base import MailProvider
 from mailhub.providers.google import wiring as google
@@ -25,6 +27,7 @@ class ApiProviders:
         self._secrets = secrets
         # None in production; tests (and the E2E harness) route every API call to a fake.
         self.transport = transport
+        self.google_env_secret = os.environ.get(ENV_CLIENT_SECRET, "")  # MAILHUB_GOOGLE_...
 
     def tokens(
         self, kind: AccountKind, config: dict[str, Any], secret: str, ref: str | None
@@ -39,10 +42,16 @@ class ApiProviders:
 
         save = persist if ref is not None else None
         if kind is AccountKind.GMAIL:
-            return google.google_tokens(config, secret, save, self.transport)
+            return google.google_tokens(
+                config, secret, save, self.transport, client_secret=self.google_client_secret()
+            )
         if kind is AccountKind.GRAPH:
             return graph.graph_tokens(config, secret, save, self.transport)
         raise ValidationError(f"{kind.value} accounts do not use API sign-in")
+
+    def google_client_secret(self) -> str:
+        """The Google Cloud client secret: saved in the SecretStore, else the environment."""
+        return self._secrets.get(CLIENT_SECRET_REF) or self.google_env_secret
 
     def tokens_for(self, account: Account) -> BearerTokens:
         """The token source of a stored API account (used by the calendar too)."""

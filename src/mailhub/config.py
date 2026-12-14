@@ -26,6 +26,13 @@ class Settings:
     # Default Microsoft app registration (Application (client) ID) when none is saved in the
     # app's settings. mailhub ships no client ID of its own.
     ms_client_id: str = field(default_factory=lambda: os.environ.get("MAILHUB_MS_CLIENT_ID", ""))
+    # Default Google Cloud client (Desktop app) for Gmail sign-in when none is saved in the app.
+    google_client_id: str = field(
+        default_factory=lambda: os.environ.get("MAILHUB_GOOGLE_CLIENT_ID", "")
+    )
+    google_client_secret: str = field(
+        default_factory=lambda: os.environ.get("MAILHUB_GOOGLE_CLIENT_SECRET", ""), repr=False
+    )
     # Tests only: lets a web account point at a plain-http site on 127.0.0.1 (a fake Outlook).
     # Real web accounts are https only.
     web_allow_loopback_http: bool = field(

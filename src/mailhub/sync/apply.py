@@ -67,10 +67,13 @@ def apply_changeset(s: Session, folder: Folder, cs: ChangeSet, now: datetime) ->
     rows = s.scalars(select(Message).where(Message.folder_id == folder.id)).all()
     by_remote = {m.remote_id: m for m in rows}
     stale_by_msgid: dict[str, list[Message]] = {}
-    if gen is not None:
-        for m in rows:
-            if not m.remote_id.startswith(gen):
-                stale_by_msgid.setdefault(m.message_id_header, []).append(m)
+    for m in rows:
+        # Rows moved here locally ("pending:") wait for the server copy and take it over by
+        # Message-ID, also from providers without generations (Gmail, Graph).
+        if m.remote_id.startswith(PENDING_PREFIX) or (
+            gen is not None and not m.remote_id.startswith(gen)
+        ):
+            stale_by_msgid.setdefault(m.message_id_header, []).append(m)
 
     for rm in cs.new:
         is_read, is_flagged = _flag_state(rm.flags)
